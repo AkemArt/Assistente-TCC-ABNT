@@ -317,8 +317,40 @@ function selecionarTrechosRelevantes(texto, tema, objetivo, limite = 12000) {
     .join('\n\n');
 }
 
+function normalizarParagrafoEvidencia(paragrafo) {
+  // O modelo pode omitir ou reposicionar o marcador [F#] ao repetir o parágrafo
+  // no objeto de evidência. O vínculo com a fonte continua sendo validado à parte.
+  return normalizarParaComparacao(String(paragrafo || '').replace(/\\[F\\d+\\]/g, ' '));
+}
+
 function chaveParagrafoFonte(paragrafo, fonteId) {
-  return normalizarParaComparacao(paragrafo) + '::' + fonteId;
+  return normalizarParagrafoEvidencia(paragrafo) + '::' + fonteId;
+}
+
+function resolverParagrafoEvidencia(paragrafoInformado, fonteId, paragrafosComCitacao) {
+  const chaveExata = chaveParagrafoFonte(paragrafoInformado, fonteId);
+  if (paragrafosComCitacao.has(chaveExata)) return { chave: chaveExata, registro: paragrafosComCitacao.get(chaveExata) };
+
+  // Recuperação conservadora para pequenas omissões de cópia feitas pelo modelo.
+  // Só aceita correspondência única e muito próxima; nunca troca o fonteId.
+  const tokensInformados = normalizarParagrafoEvidencia(paragrafoInformado).split(' ').filter(Boolean);
+  if (tokensInformados.length < 12) return null;
+  const conjuntoInformado = new Set(tokensInformados);
+  const candidatos = [];
+  for (const [chave, registro] of paragrafosComCitacao) {
+    if (registro.fonteId !== fonteId) continue;
+    const tokensCandidato = normalizarParagrafoEvidencia(registro.paragrafo).split(' ').filter(Boolean);
+    const conjuntoCandidato = new Set(tokensCandidato);
+    if (conjuntoCandidato.size < 12) continue;
+    let intersecao = 0;
+    for (const token of conjuntoInformado) if (conjuntoCandidato.has(token)) intersecao += 1;
+    const similaridade = (2 * intersecao) / (conjuntoInformado.size + conjuntoCandidato.size);
+    if (similaridade >= 0.92) candidatos.push({ chave, registro, similaridade });
+  }
+  candidatos.sort((a, b) => b.similaridade - a.similaridade);
+  if (!candidatos.length) return null;
+  if (candidatos.length > 1 && candidatos[0].similaridade - candidatos[1].similaridade < 0.08) return null;
+  return { chave: candidatos[0].chave, registro: candidatos[0].registro };
 }
 
 function validarEvidenciasTextuais(dados, fontes) {
@@ -348,10 +380,11 @@ function validarEvidenciasTextuais(dados, fontes) {
         typeof evidencia.fonteId !== 'string' || typeof evidencia.trecho !== 'string') {
       throw new Error('A estrutura de evidências retornada pela IA está incompleta.');
     }
-    const chave = chaveParagrafoFonte(evidencia.paragrafo, evidencia.fonteId);
-    if (!paragrafosComCitacao.has(chave)) {
-      throw new Error('Foi apresentada evidência sem correspondência exata com um parágrafo e sua citação.');
+    const correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, evidencia.fonteId, paragrafosComCitacao);
+    if (!correspondencia) {
+      throw new Error('A evidência não pôde ser vinculada com segurança a um parágrafo citado. A fonte e o trecho literal não foram alterados.');
     }
+    const chave = correspondencia.chave;
     const fonte = fontes.find(item => item.idFonte === evidencia.fonteId);
     const textoBase = fonte && (fonte.textoCompleto || fonte.resumo);
     if (!fonte || !textoBase) {
