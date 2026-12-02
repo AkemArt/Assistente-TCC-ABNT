@@ -1,7 +1,7 @@
 require('dotenv').config();
 
 const { GoogleGenAI } = require('@google/genai');
-const { openAIFallbackPermitido, gerarComOpenAI } = require('./ai-provider-manager');
+const { freeRouterPermitido, gerarComFreeRouter } = require('./ai-provider-manager');
 const { pesquisarTrabalhos, formatarReferenciaABNT } = require('./pesquisa-academica');
 
 const aguardarGemini = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -94,7 +94,7 @@ async function gerarConteudoGeminiComRetry(ai, request, etapa) {
   let ultimoErro;
 
   if (!ai) {
-    if (openAIFallbackPermitido()) return gerarComOpenAI(request, etapa);
+    if (freeRouterPermitido()) return gerarComFreeRouter(request, etapa);
     throw new Error('Nenhum provedor de IA configurado.');
   }
 
@@ -115,9 +115,9 @@ async function gerarConteudoGeminiComRetry(ai, request, etapa) {
 
   // A busca Google Grounding não é substituída por texto sem fontes verificadas.
   const possuiGoogleSearch = (request?.config?.tools || []).some(tool => tool?.googleSearch);
-  if (!possuiGoogleSearch && openAIFallbackPermitido()) {
-    const resposta = await gerarComOpenAI(request, etapa);
-    console.warn('🔁 [' + etapa + '] Gemini indisponível; fallback OpenAI explicitamente habilitado.');
+  if (!possuiGoogleSearch && freeRouterPermitido()) {
+    const resposta = await gerarComFreeRouter(request, etapa);
+    console.warn('🔁 [' + etapa + '] Gemini indisponível; fallback OpenRouter Free explicitamente habilitado.');
     return resposta;
   }
 
@@ -647,8 +647,8 @@ async function gerarCitacoesConsagradas(ai, { tema, objetivo }) {
 
 async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesConsagradas = [], fontesBuscaCitacoes = [], onProgress = async () => {} }) {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (!apiKey && !openAIFallbackPermitido()) {
-    throw new Error('GEMINI_API_KEY não configurada e fallback OpenAI desativado. Para manter custo zero, configure o Gemini ou aguarde sua disponibilidade.');
+  if (!apiKey && !freeRouterPermitido()) {
+    throw new Error('GEMINI_API_KEY não configurada e OpenRouter Free desativado. Configure uma chave OpenRouter gratuita ou aguarde a disponibilidade do Gemini.');
   }
   if (!tema || !String(tema).trim()) throw new Error('Informe o tema do TCC.');
   const paginasPermitidas = new Set([2, 4, 6, 8, 10, 15, 20, 25, 30, 40, 50, 60]);
@@ -937,8 +937,8 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
 
 async function gerarRascunhoComPesquisa({ tema, objetivo, limite = 8, pageCount = 10, onProgress = async () => {} }) {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (!apiKey && !openAIFallbackPermitido()) {
-    throw new Error('GEMINI_API_KEY não configurada e fallback OpenAI desativado. Para manter custo zero, configure o Gemini ou aguarde sua disponibilidade.');
+  if (!apiKey && !freeRouterPermitido()) {
+    throw new Error('GEMINI_API_KEY não configurada e OpenRouter Free desativado. Configure uma chave OpenRouter gratuita ou aguarde a disponibilidade do Gemini.');
   }
   if (!tema || !String(tema).trim()) throw new Error('Informe o tema do TCC.');
   const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
