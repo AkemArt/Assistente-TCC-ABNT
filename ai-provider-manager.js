@@ -67,15 +67,34 @@ async function gerarComFreeRouter(request, etapa) {
     throw error;
   }
 
-  const text = body?.choices?.[0]?.message?.content;
+  const choice = body?.choices?.[0];
+  const message = choice?.message || {};
+  let text = message.content;
+
+  // Alguns modelos servidos pelo roteador devolvem conteúdo em blocos, não em string.
+  if (Array.isArray(text)) {
+    text = text.map(part => typeof part === 'string' ? part : (part?.text || '')).join('');
+  }
   if (typeof text !== 'string' || !text.trim()) {
-    throw new Error('OpenRouter Free não retornou conteúdo na etapa ' + etapa + '.');
+    const finishReason = String(choice?.finish_reason || 'ausente');
+    const refusal = typeof message.refusal === 'string' ? message.refusal.slice(0, 240) : '';
+    const hasReasoning = Boolean(message.reasoning || message.reasoning_details);
+    const error = new Error(
+      'OpenRouter Free retornou resposta sem texto utilizável na etapa ' + etapa +
+      ' (finish_reason=' + finishReason +
+      ', refusal=' + (refusal || 'não informado') +
+      ', reasoning=' + (hasReasoning ? 'presente, não utilizado como conteúdo' : 'ausente') + ').'
+    );
+    error.provider = 'openrouter-free';
+    error.finishReason = finishReason;
+    error.refusal = refusal || undefined;
+    throw error;
   }
 
   // Mantém o contrato que ia-tcc.js já consome: response.text.
   // Não inventamos grounding/candidates: tarefas que exigem Google Search continuam no Gemini.
   return {
-    text,
+    text: text.trim(),
     provider: 'openrouter-free',
     model: body?.model || FREE_MODEL,
     candidates: []
