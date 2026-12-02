@@ -38,18 +38,19 @@ Projeto desenvolvido como iniciativa de aprendizagem e aplicação prática de c
 
 ## Provedores de IA e política de custos
 
-- **Gemini:** provedor principal da geração acadêmica e da pesquisa com Google Grounding.
-- **OpenAI API:** integração de contingência opcional para etapas de geração de texto/JSON. Não substitui o Google Grounding, pois a busca fundamentada precisa preservar as fontes verificadas.
-- **Custo zero por padrão:** `AI_ALLOW_PAID_OPENAI=false` e `OPENAI_API_KEY` vazia mantêm a API OpenAI desativada. A API OpenAI é cobrada separadamente da assinatura ChatGPT.
-- **Ativação explícita:** só configure `OPENAI_API_KEY` e `AI_ALLOW_PAID_OPENAI=true` depois de decidir conscientemente habilitar faturamento e limites de uso na plataforma OpenAI.
-- **Recuperação:** erros transitórios do Gemini continuam sendo tratados pela fila persistente PostgreSQL já existente. A fila e o fluxo de criação de DOCX/PPTX não são substituídos pelo gerenciador de provedores.
+- **Gemini:** provedor principal para redação e pesquisa com Google Search Grounding.
+- **OpenRouter Free:** alternativa opcional para etapas de geração de texto/JSON sem ferramentas de busca. O modelo é fixado em `openrouter/free`, que seleciona modelos gratuitos disponíveis. Não é usado para simular Google Grounding.
+- **Custo zero:** a variante gratuita tem preço de US$ 0 por tokens, mas a conta gratuita tem limites publicados de 50 requisições/dia e 20/minuto. Requisições malsucedidas também podem consumir a cota diária. Não compre créditos nem habilite modelos pagos se a prioridade for custo zero. Consulte [modelos gratuitos e limites](https://openrouter.ai/collections/free-models) e [Free Models Router](https://openrouter.ai/openrouter/free).
+- **Ativação:** configure `OPENROUTER_API_KEY` e `AI_ALLOW_FREE_ROUTER=true`. Por padrão, o fallback permanece desativado.
+- **OpenAI:** nenhuma integração ou chamada à OpenAI API é necessária; ChatGPT Plus/Free não fornece créditos de API.
+- **Pesquisa:** tarefas que exigem Google Search Grounding permanecem exclusivamente no Gemini. A alternativa não fabrica metadados de grounding.
+- **Recuperação:** a fila persistente PostgreSQL existente continua responsável por retomar trabalhos. A geração Word/PowerPoint e a estrutura do banco não são substituídas.
 
 Variáveis opcionais:
 
 ```env
-OPENAI_API_KEY=
-OPENAI_MODEL=gpt-4.1-mini
-AI_ALLOW_PAID_OPENAI=false
+OPENROUTER_API_KEY=
+AI_ALLOW_FREE_ROUTER=false
 ```
 
 Execute os testes com `npm test`.
