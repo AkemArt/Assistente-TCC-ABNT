@@ -1363,10 +1363,12 @@ client.on(Events.InteractionCreate, async interaction => {
     } catch (error) {
       console.error('Erro ao gerar rascunho com pesquisa académica:', error);
 
+      const erroTexto = String(error?.message || '');
+      const indisponibilidade = /429|quota|RESOURCE_EXHAUSTED|rate.?limit|503|502|504|UNAVAILABLE|overloaded|temporarily unavailable|ECONNRESET|ETIMEDOUT/i.test(erroTexto);
       return interaction.editReply({
-        content:
-          '❌ Não foi possível gerar o rascunho ou pesquisar as fontes. ' +
-          'Tente novamente dentro de alguns minutos ou utilize um tema diferente.'
+        content: indisponibilidade
+          ? '⏸️ **A geração está temporariamente indisponível.** Sua solicitação não foi apresentada como concluída e nenhum arquivo foi gerado. Aguarde alguns minutos e tente novamente. Se o problema continuar, acompanhe o canal #status-do-bot.'
+          : '❌ **Não foi possível gerar o rascunho ou pesquisar as fontes.** Nenhum arquivo foi gerado. Tente novamente mais tarde ou revise o tema. Se o bot estiver indisponível, acompanhe o canal #status-do-bot.'
       });
     }
   }
