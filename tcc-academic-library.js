@@ -119,7 +119,45 @@ function criarBibliotecaAcademica({ db = defaultDb } = {}) {
     const provider = textoLimitado(source.fonteDados || source.metadata_provider, 80) || null;
 
     let result;
-    if (doi) {
+    if (doi && openalexId) {
+      result = await db.query(`
+        INSERT INTO tcc_sources
+          (doi_normalized, openalex_id, title, authors, publication_year, journal, source_type,
+           abstract, official_url, pdf_url, open_access, license, metadata_provider, metadata_verified_at)
+        VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10,$11,$12,$13,NOW())
+        ON CONFLICT (doi_normalized) DO UPDATE SET
+          openalex_id=COALESCE(EXCLUDED.openalex_id,tcc_sources.openalex_id),
+          title=EXCLUDED.title, authors=EXCLUDED.authors,
+          publication_year=COALESCE(EXCLUDED.publication_year,tcc_sources.publication_year),
+          journal=COALESCE(EXCLUDED.journal,tcc_sources.journal),
+          source_type=COALESCE(EXCLUDED.source_type,tcc_sources.source_type),
+          abstract=COALESCE(NULLIF(EXCLUDED.abstract,''),tcc_sources.abstract),
+          official_url=COALESCE(EXCLUDED.official_url,tcc_sources.official_url),
+          pdf_url=COALESCE(EXCLUDED.pdf_url,tcc_sources.pdf_url),
+          open_access=(tcc_sources.open_access OR EXCLUDED.open_access),
+          license=COALESCE(EXCLUDED.license,tcc_sources.license),
+          metadata_provider=COALESCE(EXCLUDED.metadata_provider,tcc_sources.metadata_provider),
+          metadata_verified_at=NOW(), updated_at=NOW()
+        RETURNING *
+      `, sourceParams());
+      if (!result.rows[0]) {
+        const byOpenAlex = await db.query('SELECT * FROM tcc_sources WHERE openalex_id = $1 LIMIT 1', [openalexId]);
+        if (byOpenAlex.rows[0]) {
+          const update = await db.query(`
+            UPDATE tcc_sources SET doi_normalized=$2, title=$3, authors=$4::jsonb,
+              publication_year=COALESCE($5,publication_year), journal=COALESCE($6,journal),
+              source_type=COALESCE($7,source_type), abstract=COALESCE(NULLIF($8,''),abstract),
+              official_url=COALESCE($9,official_url), pdf_url=COALESCE($10,pdf_url),
+              open_access=(open_access OR $11), license=COALESCE($12,license),
+              metadata_provider=COALESCE($13,metadata_provider), metadata_verified_at=NOW(), updated_at=NOW()
+            WHERE id=$1 RETURNING *
+          `, [byOpenAlex.rows[0].id, ...sourceParams()]);
+          result = update;
+        } else {
+          throw new Error('Conflito ao consolidar DOI e identificador OpenAlex da fonte.');
+        }
+      }
+    } else if (doi) {
       result = await db.query(`
         INSERT INTO tcc_sources
           (doi_normalized, openalex_id, title, authors, publication_year, journal, source_type,
