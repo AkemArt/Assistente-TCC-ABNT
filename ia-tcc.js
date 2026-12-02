@@ -56,7 +56,7 @@ function erroPermiteFallbackModelo(error) {
   // só repete a mesma falha e mantém o Discord preso em "pensando".
   if (erroCotaContaGemini(error)) return false;
   const cotaDoModelo = status === '429' || /HTTP\s*429|rate limit/i.test(mensagem);
-  const indisponibilidadeDoServico = ['500', '502', '503', '504', 'INTERNAL', 'UNAVAILABLE'].includes(status) || /HTTP\\s*(500|502|503|504)|temporarily unavailable|overloaded|UNAVAILABLE|INTERNAL/i.test(mensagem);
+  const indisponibilidadeDoServico = ['500', '502', '503', '504', 'INTERNAL', 'UNAVAILABLE'].includes(status) || /HTTP\s*(500|502|503|504)|temporarily unavailable|overloaded|UNAVAILABLE|INTERNAL/i.test(mensagem);
   return modeloNaoDisponivel || cotaDoModelo || indisponibilidadeDoServico;
 }
 
