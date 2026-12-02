@@ -1415,7 +1415,7 @@ client.on(Events.InteractionCreate, async interaction => {
       if (!projetos.length) {
         return interaction.editReply('📚 Você ainda não tem projetos cadastrados. Use `/iniciar_tcc` para começar.');
       }
-      const linhas = projetos.map(p => `**#${p.id} — ${String(p.title || 'Sem título').slice(0, 180)}**`).join('\n');
+      const linhas = projetos.map(p => `**#${p.id} — ${String(p.title || 'Sem título').slice(0, 120)}**`).join('\n').slice(0, 1500);
       return interaction.editReply('📚 **Seus projetos acadêmicos**\n' + linhas + '\n\nUse o número do projeto nos comandos `/pesquisar_fontes` e `/fichamento`.');
     } catch (error) {
       console.error('Erro ao listar projetos acadêmicos:', describeError(error));
@@ -1446,7 +1446,7 @@ client.on(Events.InteractionCreate, async interaction => {
         `**${i + 1}. ${String(f.titulo || '').slice(0, 180)}**\n` +
         `${(f.autores || []).slice(0, 3).join('; ')} (${f.ano || 's.d.'}) · DOI: ${f.doi || 'não informado'}\n` +
         `${f.urlPaginaArtigo || f.link || ''}`
-      ).join('\n\n');
+      ).join('\n\n').slice(0, 1500);
       return interaction.editReply(`🔎 Pesquisa concluída: **${salvas} fonte(s) adicionadas ou atualizadas** na biblioteca do projeto #${projectId}.\n\n` + lista);
     } catch (error) {
       console.error('Erro ao pesquisar fontes:', describeError(error));
@@ -1462,13 +1462,13 @@ client.on(Events.InteractionCreate, async interaction => {
     try {
       const projeto = await academicLibrary.getOwnedProject(projectId, interaction.user.id);
       if (!projeto) return interaction.editReply('🔒 Projeto não encontrado na sua conta.');
-      const fontes = await academicLibrary.listProjectSources(projectId, { limit: 25 });
+      const fontes = await academicLibrary.listProjectSources(projectId, { limit: 8 });
       if (!fontes.length) return interaction.editReply('📚 A biblioteca deste projeto ainda está vazia. Use `/pesquisar_fontes`.');
       const linhas = fontes.map((f, i) =>
         `**${i + 1}. ${String(f.title || '').slice(0, 180)}**\n` +
         `${Array.isArray(f.authors) ? f.authors.slice(0, 3).join('; ') : ''} (${f.publication_year || 's.d.'}) · DOI: ${f.doi_normalized || 'não informado'}\n` +
         `Leitura: ${f.reading_status} · ${f.official_url || ''}`
-      ).join('\n\n');
+      ).join('\n\n').slice(0, 1600);
       return interaction.editReply(`📖 **Bibliografia — projeto #${projectId}**\n` + linhas);
     } catch (error) {
       console.error('Erro ao listar bibliografia:', describeError(error));
@@ -1517,7 +1517,7 @@ client.on(Events.InteractionCreate, async interaction => {
       if (!notas.length) return interaction.editReply('📝 Ainda não há fichamentos neste projeto.');
       const lista = notas.map((n, i) =>
         `**${i + 1}. ${n.title || n.note_type}** · ${n.source_title || 'Sem fonte vinculada'}\n${String(n.content).slice(0, 450)}`
-      ).join('\n\n');
+      ).join('\n\n').slice(0, 1600);
       return interaction.editReply(`📝 **Fichamentos do projeto #${projectId}**\n` + lista);
     } catch (error) {
       console.error('Erro ao consultar fichamentos:', describeError(error));
