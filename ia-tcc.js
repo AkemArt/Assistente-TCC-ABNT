@@ -13,12 +13,38 @@ function erroCotaContaGemini(error) {
     /RESOURCE_EXHAUSTED|You exceeded your current quota|check your plan and billing|quota exceeded|insufficient quota|billing details/i.test(mensagem);
 }
 
+function erroFalhaRedeGemini(error) {
+  const nome = String(error?.name || '');
+  const codigo = String(error?.code || error?.cause?.code || '').toUpperCase();
+  const mensagem = String(error?.message || '') + ' ' + String(error?.cause?.message || '');
+  return ['AbortError', 'TimeoutError'].includes(nome) ||
+    ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT'].includes(codigo) ||
+    /timed?\s*out|timeout|fetch failed|socket hang up|network error|connection reset|connection refused|temporary failure in name resolution/i.test(mensagem);
+}
+
 function erroGeminiTransitorio(error) {
   if (erroCotaContaGemini(error)) return false;
   const status = String(error?.status || error?.code || '').toUpperCase();
   const mensagem = String(error?.message || '');
-  return ['429', '500', '502', '503', '504', 'RESOURCE_EXHAUSTED', 'UNAVAILABLE', 'INTERNAL'].includes(status) ||
-    /HTTP\s*(429|500|502|503|504)|RESOURCE_EXHAUSTED|UNAVAILABLE|temporarily unavailable|overloaded/i.test(mensagem);
+  return erroFalhaRedeGemini(error) ||
+    ['408', '429', '500', '502', '503', '504', 'RESOURCE_EXHAUSTED', 'UNAVAILABLE', 'INTERNAL'].includes(status) ||
+    /HTTP\s*(408|429|500|502|503|504)|RESOURCE_EXHAUSTED|UNAVAILABLE|temporarily unavailable|overloaded/i.test(mensagem);
+}
+
+function obterTimeoutGeminiMs() {
+  const configurado = Number(process.env.GEMINI_TIMEOUT_MS);
+  if (!Number.isFinite(configurado) || configurado <= 0) return 180000;
+  return Math.min(600000, Math.max(30000, Math.floor(configurado)));
+}
+
+function criarClienteGemini(apiKey) {
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      timeout: obterTimeoutGeminiMs(),
+      retryOptions: { attempts: 1 }
+    }
+  });
 }
 
 // Prioriza os modelos estáveis mais recentes e mantém dois fallbacks atuais.
@@ -61,7 +87,7 @@ function erroPermiteFallbackModelo(error) {
 }
 
 async function gerarConteudoGeminiComModelo(ai, request, etapa) {
-  const esperas = [2000, 6000];
+  const esperas = [2500];
   for (let tentativa = 0; tentativa <= esperas.length; tentativa += 1) {
     try {
       const resposta = await ai.models.generateContent(request);
@@ -112,7 +138,7 @@ async function gerarConteudoGeminiComRetry(ai, request, etapa) {
       return resposta;
     } catch (error) {
       ultimoErro = error;
-      if (erroCotaContaGemini(error)) break;
+      if (erroCotaContaGemini(error) || erroFalhaRedeGemini(error)) break;
       if (!erroPermiteFallbackModelo(error)) throw error;
       console.warn('⚠️ Modelo Gemini "' + modelo + '" indisponível em ' + etapa +
         '; tentando o próximo modelo configurado.');
@@ -701,7 +727,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
     throw new Error('Nenhuma fonte acadêmica foi localizada. Não será gerada uma redação com referências presumidas.');
   }
 
-  const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
+  const ai = apiKey ? criarClienteGemini(apiKey) : null;
   const fontesComResumo = fontes.filter(f => f.resumo && f.resumo.trim());
   const fontesText = fontes.map(fonte => {
     return [
@@ -983,7 +1009,7 @@ async function gerarRascunhoComPesquisa({ tema, objetivo, limite = 8, pageCount 
     throw new Error('GEMINI_API_KEY não configurada e OpenRouter Free desativado. Configure uma chave OpenRouter gratuita ou aguarde a disponibilidade do Gemini.');
   }
   if (!tema || !String(tema).trim()) throw new Error('Informe o tema do TCC.');
-  const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
+  const ai = apiKey ? criarClienteGemini(apiKey) : null;
 
   // Economia de cota: as consultas bibliográficas são derivadas deterministicamente
   // do tema/objetivo pelo módulo de pesquisa. Assim, não gastamos uma chamada Gemini
@@ -1034,5 +1060,8 @@ module.exports = {
   validarCitacoesConsagradas,
   formatarCitacaoConsagrada,
   listarModelosGemini,
-  erroPermiteFallbackModelo
+  erroPermiteFallbackModelo,
+  erroGeminiTransitorio,
+  erroFalhaRedeGemini,
+  obterTimeoutGeminiMs
 };
