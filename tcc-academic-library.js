@@ -188,6 +188,28 @@ function criarBibliotecaAcademica({ db = defaultDb } = {}) {
     }
   }
 
+  async function getUserProjects(userId, { limit = 20 } = {}) {
+    const safeLimit = Math.min(50, Math.max(1, Number(limit) || 20));
+    const result = await db.query(`
+      SELECT id, title, objective, created_at
+      FROM tcc_projects
+      WHERE discord_user_id = $1
+      ORDER BY created_at DESC
+      LIMIT $2
+    `, [String(userId), safeLimit]);
+    return result.rows;
+  }
+
+  async function getOwnedProject(projectId, userId) {
+    const result = await db.query(`
+      SELECT id, title, objective, created_at
+      FROM tcc_projects
+      WHERE id = $1 AND discord_user_id = $2
+      LIMIT 1
+    `, [projectId, String(userId)]);
+    return result.rows[0] || null;
+  }
+
   async function listProjectSources(projectId, { limit = 50, offset = 0 } = {}) {
     const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
     const safeOffset = Math.max(0, Number(offset) || 0);
@@ -272,6 +294,8 @@ function criarBibliotecaAcademica({ db = defaultDb } = {}) {
   return {
     initAcademicLibrary,
     saveSource,
+    getUserProjects,
+    getOwnedProject,
     listProjectSources,
     updateReadingStatus,
     saveNote,
