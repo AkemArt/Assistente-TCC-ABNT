@@ -1462,12 +1462,13 @@ client.on(Events.InteractionCreate, async interaction => {
     try {
       const projeto = await academicLibrary.getOwnedProject(projectId, interaction.user.id);
       if (!projeto) return interaction.editReply('🔒 Projeto não encontrado na sua conta.');
-      const fontes = await academicLibrary.listProjectSources(projectId, { limit: 8 });
+      const fontes = await academicLibrary.listProjectBibliography(projectId, { limit: 8 });
       if (!fontes.length) return interaction.editReply('📚 A biblioteca deste projeto ainda está vazia. Use `/pesquisar_fontes`.');
       const linhas = fontes.map((f, i) =>
-        `**${i + 1}. ${String(f.title || '').slice(0, 180)}**\n` +
-        `${Array.isArray(f.authors) ? f.authors.slice(0, 3).join('; ') : ''} (${f.publication_year || 's.d.'}) · DOI: ${f.doi_normalized || 'não informado'}\n` +
-        `Leitura: ${f.reading_status} · ${f.official_url || ''}`
+        `**${i + 1}. ${String(f.title || '').slice(0, 150)}**\n` +
+        `${Array.isArray(f.authors) ? f.authors.slice(0, 3).join('; ') : ''} (${f.publication_year || 's.d.'})\n` +
+        `ABNT: ${String(f.reference_abnt || '').slice(0, 260)}\n` +
+        `Leitura: ${f.reading_status} · DOI: ${f.doi_normalized || 'não informado'}`
       ).join('\n\n').slice(0, 1600);
       return interaction.editReply(`📖 **Bibliografia — projeto #${projectId}**\n` + linhas);
     } catch (error) {
