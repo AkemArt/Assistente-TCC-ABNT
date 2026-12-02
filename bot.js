@@ -1432,11 +1432,10 @@ client.on(Events.InteractionCreate, async interaction => {
     try {
       const projeto = await academicLibrary.getOwnedProject(projectId, interaction.user.id);
       if (!projeto) return interaction.editReply('🔒 Projeto não encontrado na sua conta.');
-      const fontes = await tccProjects.generateTccResearch({
+      const fontes = await tccProjects.searchAcademicSources({
         title: tema || projeto.title,
-        objective: projeto.objective || '',
-        pageCount: 2
-      });
+        objective: projeto.objective || ''
+      }, 8);
       if (!Array.isArray(fontes)) throw new Error('A pesquisa não retornou uma lista válida de fontes.');
       let salvas = 0;
       for (const fonte of fontes) {
