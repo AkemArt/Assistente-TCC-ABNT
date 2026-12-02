@@ -941,7 +941,7 @@ async function gerarRascunhoComPesquisa({ tema, objetivo, limite = 8, pageCount 
     throw new Error('GEMINI_API_KEY não configurada e fallback OpenAI desativado. Para manter custo zero, configure o Gemini ou aguarde sua disponibilidade.');
   }
   if (!tema || !String(tema).trim()) throw new Error('Informe o tema do TCC.');
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
 
   // Economia de cota: as consultas bibliográficas são derivadas deterministicamente
   // do tema/objetivo pelo módulo de pesquisa. Assim, não gastamos uma chamada Gemini
