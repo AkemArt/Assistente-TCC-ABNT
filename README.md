@@ -35,3 +35,21 @@ Na pasta `docs`, estão disponíveis os relatórios e diagramas que apresentam a
 ## Autoria
 
 Projeto desenvolvido como iniciativa de aprendizagem e aplicação prática de conhecimentos em Análise e Desenvolvimento de Sistemas.
+
+## Provedores de IA e política de custos
+
+- **Gemini:** provedor principal da geração acadêmica e da pesquisa com Google Grounding.
+- **OpenAI API:** integração de contingência opcional para etapas de geração de texto/JSON. Não substitui o Google Grounding, pois a busca fundamentada precisa preservar as fontes verificadas.
+- **Custo zero por padrão:** `AI_ALLOW_PAID_OPENAI=false` e `OPENAI_API_KEY` vazia mantêm a API OpenAI desativada. A API OpenAI é cobrada separadamente da assinatura ChatGPT.
+- **Ativação explícita:** só configure `OPENAI_API_KEY` e `AI_ALLOW_PAID_OPENAI=true` depois de decidir conscientemente habilitar faturamento e limites de uso na plataforma OpenAI.
+- **Recuperação:** erros transitórios do Gemini continuam sendo tratados pela fila persistente PostgreSQL já existente. A fila e o fluxo de criação de DOCX/PPTX não são substituídos pelo gerenciador de provedores.
+
+Variáveis opcionais:
+
+```env
+OPENAI_API_KEY=
+OPENAI_MODEL=gpt-4.1-mini
+AI_ALLOW_PAID_OPENAI=false
+```
+
+Execute os testes com `npm test`.
