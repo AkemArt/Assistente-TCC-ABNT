@@ -93,6 +93,11 @@ async function gerarConteudoGeminiComRetry(ai, request, etapa) {
   const modelos = listarModelosGemini();
   let ultimoErro;
 
+  if (!ai) {
+    if (openAIFallbackPermitido()) return gerarComOpenAI(request, etapa);
+    throw new Error('Nenhum provedor de IA configurado.');
+  }
+
   for (const modelo of modelos) {
     try {
       const resposta = await gerarConteudoGeminiComModelo(ai, { ...restante, model: modelo }, etapa);
@@ -642,8 +647,8 @@ async function gerarCitacoesConsagradas(ai, { tema, objetivo }) {
 
 async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesConsagradas = [], fontesBuscaCitacoes = [], onProgress = async () => {} }) {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY ou GOOGLE_API_KEY não configurada. A geração acadêmica foi interrompida para não produzir texto genérico sem IA.');
+  if (!apiKey && !openAIFallbackPermitido()) {
+    throw new Error('GEMINI_API_KEY não configurada e fallback OpenAI desativado. Para manter custo zero, configure o Gemini ou aguarde sua disponibilidade.');
   }
   if (!tema || !String(tema).trim()) throw new Error('Informe o tema do TCC.');
   const paginasPermitidas = new Set([2, 4, 6, 8, 10, 15, 20, 25, 30, 40, 50, 60]);
@@ -654,7 +659,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
     throw new Error('Nenhuma fonte acadêmica foi localizada. Não será gerada uma redação com referências presumidas.');
   }
 
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
   const fontesComResumo = fontes.filter(f => f.resumo && f.resumo.trim());
   const fontesText = fontes.map(fonte => {
     return [
@@ -932,8 +937,8 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
 
 async function gerarRascunhoComPesquisa({ tema, objetivo, limite = 8, pageCount = 10, onProgress = async () => {} }) {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY ou GOOGLE_API_KEY não configurada. A geração acadêmica foi interrompida para não produzir texto genérico sem IA.');
+  if (!apiKey && !openAIFallbackPermitido()) {
+    throw new Error('GEMINI_API_KEY não configurada e fallback OpenAI desativado. Para manter custo zero, configure o Gemini ou aguarde sua disponibilidade.');
   }
   if (!tema || !String(tema).trim()) throw new Error('Informe o tema do TCC.');
   const ai = new GoogleGenAI({ apiKey });
