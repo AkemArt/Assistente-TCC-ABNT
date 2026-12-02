@@ -317,6 +317,10 @@ function selecionarTrechosRelevantes(texto, tema, objetivo, limite = 12000) {
     .join('\n\n');
 }
 
+function chaveParagrafoFonte(paragrafo, fonteId) {
+  return normalizarParaComparacao(paragrafo) + '::' + fonteId;
+}
+
 function validarEvidenciasTextuais(dados, fontes) {
   if (!Array.isArray(dados.evidencias) || !dados.evidencias.length) {
     throw new Error('A IA não forneceu trechos de evidência rastreáveis. Nenhuma afirmação acadêmica será tratada como comprovada.');
@@ -332,7 +336,7 @@ function validarEvidenciasTextuais(dados, fontes) {
       const marcadores = String(paragrafo).match(/\[F\d+\]/g) || [];
       for (const marcador of marcadores) {
         const fonteId = 'F' + Number(marcador.match(/\d+/)[0]);
-        const chave = String(paragrafo) + '::' + fonteId;
+        const chave = chaveParagrafoFonte(paragrafo, fonteId);
         paragrafosComCitacao.set(chave, { paragrafo: String(paragrafo), fonteId });
       }
     }
@@ -344,7 +348,7 @@ function validarEvidenciasTextuais(dados, fontes) {
         typeof evidencia.fonteId !== 'string' || typeof evidencia.trecho !== 'string') {
       throw new Error('A estrutura de evidências retornada pela IA está incompleta.');
     }
-    const chave = evidencia.paragrafo + '::' + evidencia.fonteId;
+    const chave = chaveParagrafoFonte(evidencia.paragrafo, evidencia.fonteId);
     if (!paragrafosComCitacao.has(chave)) {
       throw new Error('Foi apresentada evidência sem correspondência exata com um parágrafo e sua citação.');
     }
@@ -374,7 +378,7 @@ function validarEvidenciasTextuais(dados, fontes) {
       ? Math.min(textoBase.length, indiceTrecho + evidencia.trecho.length + 4500)
       : Math.min(textoBase.length, 18000);
     evidenciasValidadas.set(chave, {
-      paragrafo: evidencia.paragrafo,
+      paragrafo: paragrafosComCitacao.get(chave).paragrafo,
       fonteId: evidencia.fonteId,
       trecho: evidencia.trecho,
       textoFonte: textoBase.slice(inicioContexto, fimContexto),
