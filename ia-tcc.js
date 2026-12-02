@@ -417,7 +417,7 @@ function validarEvidenciasTextuais(dados, fontes) {
       if (typeof paragrafoIndexado === 'string' &&
           Number.isInteger(evidencia.indiceParagrafo) &&
           evidencia.indiceParagrafo >= 0 &&
-          paragrafoIndexado.match(/\\[F\\d+\\]/g)?.includes(marcadorEsperado)) {
+          paragrafoIndexado.match(/\[F\d+\]/g)?.includes(marcadorEsperado)) {
         const chaveIndexada = chaveParagrafoFonte(paragrafoIndexado, evidencia.fonteId);
         if (paragrafosComCitacao.has(chaveIndexada)) {
           correspondencia = { chave: chaveIndexada, registro: paragrafosComCitacao.get(chaveIndexada) };
