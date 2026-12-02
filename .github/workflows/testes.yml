@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - main
+      - feat/ai-provider-fallback-zero-cost
 
 jobs:
   test:
