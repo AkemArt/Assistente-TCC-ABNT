@@ -1,6 +1,7 @@
 require('dotenv').config();
 
 const { GoogleGenAI } = require('@google/genai');
+const { freeRouterPermitido, gerarComFreeRouter } = require('./ai-provider-manager');
 const { pesquisarTrabalhos, formatarReferenciaABNT } = require('./pesquisa-academica');
 
 const aguardarGemini = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -55,11 +56,12 @@ function erroPermiteFallbackModelo(error) {
   // só repete a mesma falha e mantém o Discord preso em "pensando".
   if (erroCotaContaGemini(error)) return false;
   const cotaDoModelo = status === '429' || /HTTP\s*429|rate limit/i.test(mensagem);
-  return modeloNaoDisponivel || cotaDoModelo;
+  const indisponibilidadeDoServico = ['500', '502', '503', '504', 'INTERNAL', 'UNAVAILABLE'].includes(status) || /HTTP\s*(500|502|503|504)|temporarily unavailable|overloaded|UNAVAILABLE|INTERNAL/i.test(mensagem);
+  return modeloNaoDisponivel || cotaDoModelo || indisponibilidadeDoServico;
 }
 
 async function gerarConteudoGeminiComModelo(ai, request, etapa) {
-  const esperas = [1500, 4000];
+  const esperas = [2000, 6000];
   for (let tentativa = 0; tentativa <= esperas.length; tentativa += 1) {
     try {
       const resposta = await ai.models.generateContent(request);
@@ -70,7 +72,12 @@ async function gerarConteudoGeminiComModelo(ai, request, etapa) {
     } catch (error) {
       if (!erroGeminiTransitorio(error) || tentativa === esperas.length) {
         const mensagem = String(error?.message || 'Erro sem detalhes');
-        throw new Error('Falha na API Gemini durante ' + etapa + ': ' + mensagem);
+        const erro = new Error('Falha na API Gemini durante ' + etapa + ': ' + mensagem);
+        erro.name = error?.name || 'GeminiError';
+        erro.status = error?.status;
+        erro.code = error?.code;
+        erro.cause = error;
+        throw erro;
       }
       console.warn('⚠️ Gemini temporariamente indisponível em ' + etapa +
         '. Nova tentativa ' + (tentativa + 1) + '/' + esperas.length +
@@ -85,18 +92,41 @@ async function gerarConteudoGeminiComRetry(ai, request, etapa) {
   const { model: _ignorado, ...restante } = request;
   const modelos = listarModelosGemini();
   let ultimoErro;
+
+  const possuiGoogleSearch = (request?.config?.tools || []).some(tool => tool?.googleSearch);
+  if (!ai) {
+    // OpenRouter não oferece o grounding do Google. Não use fallback para tarefas
+    // cuja validade depende de resultados e metadados de busca verificados.
+    if (possuiGoogleSearch) {
+      throw new Error('Esta etapa exige Google Search Grounding do Gemini. O provedor alternativo não substitui a pesquisa fundamentada.');
+    }
+    if (freeRouterPermitido()) return gerarComFreeRouter(request, etapa);
+    throw new Error('Nenhum provedor de IA configurado.');
+  }
+
   for (const modelo of modelos) {
     try {
       const resposta = await gerarConteudoGeminiComModelo(ai, { ...restante, model: modelo }, etapa);
       modeloGeminiAtivo = modelo;
+      console.log('🤖 [' + etapa + '] Provedor utilizado: Gemini (' + modelo + ').');
       return resposta;
     } catch (error) {
       ultimoErro = error;
+      if (erroCotaContaGemini(error)) break;
       if (!erroPermiteFallbackModelo(error)) throw error;
-      console.warn('⚠️ Modelo Gemini "' + modelo + '" indisponível em ' + etapa + '; tentando o próximo da lista.');
+      console.warn('⚠️ Modelo Gemini "' + modelo + '" indisponível em ' + etapa +
+        '; tentando o próximo modelo configurado.');
     }
   }
-  throw ultimoErro || new Error('Nenhum modelo Gemini disponível na etapa ' + etapa + '.');
+
+  // A busca Google Grounding não é substituída por texto sem fontes verificadas.
+  if (!possuiGoogleSearch && freeRouterPermitido()) {
+    const resposta = await gerarComFreeRouter(request, etapa);
+    console.warn('🔁 [' + etapa + '] Gemini indisponível; fallback OpenRouter Free explicitamente habilitado.');
+    return resposta;
+  }
+
+  throw ultimoErro || new Error('Nenhum provedor de IA disponível na etapa ' + etapa + '.');
 }
 
 function ordenarFontesBibliografia(fontes) {
@@ -287,6 +317,42 @@ function selecionarTrechosRelevantes(texto, tema, objetivo, limite = 12000) {
     .join('\n\n');
 }
 
+function normalizarParagrafoEvidencia(paragrafo) {
+  // O modelo pode omitir ou reposicionar o marcador [F#] ao repetir o parágrafo
+  // no objeto de evidência. O vínculo com a fonte continua sendo validado à parte.
+  return normalizarParaComparacao(String(paragrafo || '').replace(/\\[F\\d+\\]/g, ' '));
+}
+
+function chaveParagrafoFonte(paragrafo, fonteId) {
+  return normalizarParagrafoEvidencia(paragrafo) + '::' + fonteId;
+}
+
+function resolverParagrafoEvidencia(paragrafoInformado, fonteId, paragrafosComCitacao) {
+  const chaveExata = chaveParagrafoFonte(paragrafoInformado, fonteId);
+  if (paragrafosComCitacao.has(chaveExata)) return { chave: chaveExata, registro: paragrafosComCitacao.get(chaveExata) };
+
+  // Recuperação conservadora para pequenas omissões de cópia feitas pelo modelo.
+  // Só aceita correspondência única e muito próxima; nunca troca o fonteId.
+  const tokensInformados = normalizarParagrafoEvidencia(paragrafoInformado).split(' ').filter(Boolean);
+  if (tokensInformados.length < 12) return null;
+  const conjuntoInformado = new Set(tokensInformados);
+  const candidatos = [];
+  for (const [chave, registro] of paragrafosComCitacao) {
+    if (registro.fonteId !== fonteId) continue;
+    const tokensCandidato = normalizarParagrafoEvidencia(registro.paragrafo).split(' ').filter(Boolean);
+    const conjuntoCandidato = new Set(tokensCandidato);
+    if (conjuntoCandidato.size < 12) continue;
+    let intersecao = 0;
+    for (const token of conjuntoInformado) if (conjuntoCandidato.has(token)) intersecao += 1;
+    const similaridade = (2 * intersecao) / (conjuntoInformado.size + conjuntoCandidato.size);
+    if (similaridade >= 0.92) candidatos.push({ chave, registro, similaridade });
+  }
+  candidatos.sort((a, b) => b.similaridade - a.similaridade);
+  if (!candidatos.length) return null;
+  if (candidatos.length > 1 && candidatos[0].similaridade - candidatos[1].similaridade < 0.08) return null;
+  return { chave: candidatos[0].chave, registro: candidatos[0].registro };
+}
+
 function validarEvidenciasTextuais(dados, fontes) {
   if (!Array.isArray(dados.evidencias) || !dados.evidencias.length) {
     throw new Error('A IA não forneceu trechos de evidência rastreáveis. Nenhuma afirmação acadêmica será tratada como comprovada.');
@@ -302,7 +368,7 @@ function validarEvidenciasTextuais(dados, fontes) {
       const marcadores = String(paragrafo).match(/\[F\d+\]/g) || [];
       for (const marcador of marcadores) {
         const fonteId = 'F' + Number(marcador.match(/\d+/)[0]);
-        const chave = String(paragrafo) + '::' + fonteId;
+        const chave = chaveParagrafoFonte(paragrafo, fonteId);
         paragrafosComCitacao.set(chave, { paragrafo: String(paragrafo), fonteId });
       }
     }
@@ -314,10 +380,11 @@ function validarEvidenciasTextuais(dados, fontes) {
         typeof evidencia.fonteId !== 'string' || typeof evidencia.trecho !== 'string') {
       throw new Error('A estrutura de evidências retornada pela IA está incompleta.');
     }
-    const chave = evidencia.paragrafo + '::' + evidencia.fonteId;
-    if (!paragrafosComCitacao.has(chave)) {
-      throw new Error('Foi apresentada evidência sem correspondência exata com um parágrafo e sua citação.');
+    const correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, evidencia.fonteId, paragrafosComCitacao);
+    if (!correspondencia) {
+      throw new Error('A evidência não pôde ser vinculada com segurança a um parágrafo citado. A fonte e o trecho literal não foram alterados.');
     }
+    const chave = correspondencia.chave;
     const fonte = fontes.find(item => item.idFonte === evidencia.fonteId);
     const textoBase = fonte && (fonte.textoCompleto || fonte.resumo);
     if (!fonte || !textoBase) {
@@ -344,7 +411,7 @@ function validarEvidenciasTextuais(dados, fontes) {
       ? Math.min(textoBase.length, indiceTrecho + evidencia.trecho.length + 4500)
       : Math.min(textoBase.length, 18000);
     evidenciasValidadas.set(chave, {
-      paragrafo: evidencia.paragrafo,
+      paragrafo: paragrafosComCitacao.get(chave).paragrafo,
       fonteId: evidencia.fonteId,
       trecho: evidencia.trecho,
       textoFonte: textoBase.slice(inicioContexto, fimContexto),
@@ -622,8 +689,8 @@ async function gerarCitacoesConsagradas(ai, { tema, objetivo }) {
 
 async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesConsagradas = [], fontesBuscaCitacoes = [], onProgress = async () => {} }) {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY ou GOOGLE_API_KEY não configurada. A geração acadêmica foi interrompida para não produzir texto genérico sem IA.');
+  if (!apiKey && !freeRouterPermitido()) {
+    throw new Error('GEMINI_API_KEY não configurada e OpenRouter Free desativado. Configure uma chave OpenRouter gratuita ou aguarde a disponibilidade do Gemini.');
   }
   if (!tema || !String(tema).trim()) throw new Error('Informe o tema do TCC.');
   const paginasPermitidas = new Set([2, 4, 6, 8, 10, 15, 20, 25, 30, 40, 50, 60]);
@@ -634,7 +701,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
     throw new Error('Nenhuma fonte acadêmica foi localizada. Não será gerada uma redação com referências presumidas.');
   }
 
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
   const fontesComResumo = fontes.filter(f => f.resumo && f.resumo.trim());
   const fontesText = fontes.map(fonte => {
     return [
@@ -912,11 +979,11 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
 
 async function gerarRascunhoComPesquisa({ tema, objetivo, limite = 8, pageCount = 10, onProgress = async () => {} }) {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY ou GOOGLE_API_KEY não configurada. A geração acadêmica foi interrompida para não produzir texto genérico sem IA.');
+  if (!apiKey && !freeRouterPermitido()) {
+    throw new Error('GEMINI_API_KEY não configurada e OpenRouter Free desativado. Configure uma chave OpenRouter gratuita ou aguarde a disponibilidade do Gemini.');
   }
   if (!tema || !String(tema).trim()) throw new Error('Informe o tema do TCC.');
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
 
   // Economia de cota: as consultas bibliográficas são derivadas deterministicamente
   // do tema/objetivo pelo módulo de pesquisa. Assim, não gastamos uma chamada Gemini
