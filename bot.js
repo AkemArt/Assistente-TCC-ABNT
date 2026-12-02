@@ -1437,12 +1437,13 @@ client.on(Events.InteractionCreate, async interaction => {
         objective: projeto.objective || '',
         pageCount: 2
       });
+      if (!Array.isArray(fontes)) throw new Error('A pesquisa não retornou uma lista válida de fontes.');
       let salvas = 0;
-      for (const fonte of fontes.fontes || []) {
+      for (const fonte of fontes) {
         await academicLibrary.saveSource(fonte, { projectId, addedBy: interaction.user.id });
         salvas += 1;
       }
-      const lista = (fontes.fontes || []).map((f, i) =>
+      const lista = fontes.map((f, i) =>
         `**${i + 1}. ${String(f.titulo || '').slice(0, 180)}**\n` +
         `${(f.autores || []).slice(0, 3).join('; ')} (${f.ano || 's.d.'}) · DOI: ${f.doi || 'não informado'}\n` +
         `${f.urlPaginaArtigo || f.link || ''}`
