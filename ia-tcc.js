@@ -402,11 +402,34 @@ function validarEvidenciasTextuais(dados, fontes) {
 
   const evidenciasValidadas = new Map();
   for (const evidencia of dados.evidencias) {
-    if (!evidencia || typeof evidencia.paragrafo !== 'string' ||
-        typeof evidencia.fonteId !== 'string' || typeof evidencia.trecho !== 'string') {
+    if (!evidencia || typeof evidencia.fonteId !== 'string' || typeof evidencia.trecho !== 'string') {
       throw new Error('A estrutura de evidências retornada pela IA está incompleta.');
     }
-    const correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, evidencia.fonteId, paragrafosComCitacao);
+    let correspondencia = null;
+
+    // Preferência pelo vínculo estrutural (seção + índice), que evita depender
+    // da cópia literal de parágrafos longos feita pelo modelo.
+    if (typeof evidencia.secao === 'string' && Number.isInteger(evidencia.indiceParagrafo)) {
+      const secoesPermitidas = new Set(secoes);
+      const lista = secoesPermitidas.has(evidencia.secao) ? dados[evidencia.secao] : null;
+      const paragrafoIndexado = Array.isArray(lista) ? lista[evidencia.indiceParagrafo] : null;
+      const marcadorEsperado = '[F' + Number(evidencia.fonteId.replace(/^F/i, '')) + ']';
+      if (typeof paragrafoIndexado === 'string' &&
+          Number.isInteger(evidencia.indiceParagrafo) &&
+          evidencia.indiceParagrafo >= 0 &&
+          paragrafoIndexado.match(/\\[F\\d+\\]/g)?.includes(marcadorEsperado)) {
+        const chaveIndexada = chaveParagrafoFonte(paragrafoIndexado, evidencia.fonteId);
+        if (paragrafosComCitacao.has(chaveIndexada)) {
+          correspondencia = { chave: chaveIndexada, registro: paragrafosComCitacao.get(chaveIndexada) };
+        }
+      }
+    }
+
+    // Compatibilidade com respostas antigas: só aceita cópia exata ou
+    // correspondência textual única e muito próxima.
+    if (!correspondencia && typeof evidencia.paragrafo === 'string') {
+      correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, evidencia.fonteId, paragrafosComCitacao);
+    }
     if (!correspondencia) {
       throw new Error('A evidência não pôde ser vinculada com segurança a um parágrafo citado. A fonte e o trecho literal não foram alterados.');
     }
@@ -786,9 +809,9 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
     ' "conclusao": ["parágrafos coerentes com o objetivo, as fontes e as limitações, sem inventar resultados"],',
     ' "limitacoes": ["limitações concretas das fontes recuperadas"],',
     ' "verificacoes": ["itens que o estudante deve conferir nos textos originais"],',
-    ' "evidencias": [{"paragrafo":"copie exatamente um parágrafo citado, incluindo seu marcador [F1]","fonteId":"F1","trecho":"copie literalmente um trecho contínuo de 3 a 25 palavras do texto integral disponibilizado ou, se indisponível, do resumo da fonte, sem alterar palavras"}]',
+    ' "evidencias": [{"secao":"introducao|fundamentacaoTeorica|discussao|conclusao|metodologia|problemaPesquisa|objetivos","indiceParagrafo":0,"fonteId":"F1","trecho":"copie literalmente um trecho contínuo de 3 a 25 palavras do texto integral disponibilizado ou, se indisponível, do resumo da fonte, sem alterar palavras"}]',
     '}',
-    '12A. Para CADA parágrafo que contenha [F#], inclua um objeto em evidencias para CADA fonte citada nele. O campo paragrafo deve ser a cópia integral e exata do parágrafo; fonteId deve ser o identificador citado; trecho deve ser uma passagem contínua de 3 a 25 palavras, copiada literalmente do texto integral disponibilizado ou, se ele não existir, do resumo.',
+    '12A. Para CADA parágrafo que contenha [F#], inclua um objeto em evidencias para CADA fonte citada nele. Informe secao com o nome exato da chave JSON, indiceParagrafo começando em zero dentro dessa seção, fonteId exatamente como aparece no marcador e trecho literal contínuo de 3 a 25 palavras. Não copie nem reescreva o parágrafo: o vínculo será feito pelo índice estrutural.',
     '12B. O trecho literal precisa apoiar diretamente a afirmação do parágrafo. Não escolha uma frase apenas por conter palavras parecidas. Se não houver trecho que sustente a afirmação, reescreva-a como limitação/pergunta em aberto, sem citação afirmativa.',
     '12C. Não use uma fonte para sustentar afirmação sobre população, método, efeito, resultado ou contexto diferente daquele descrito no texto recuperado.',
     '12D. Dê preferência ao texto integral extraído de PDF aberto. Quando só houver resumo, limite a afirmação ao que o resumo efetivamente informa e nunca sugira que o artigo completo foi lido.'
