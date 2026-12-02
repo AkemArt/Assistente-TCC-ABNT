@@ -1,4 +1,5 @@
 const defaultDb = require('./database');
+const { formatarReferenciaABNT } = require('./pesquisa-academica');
 
 function normalizarDoi(valor) {
   const doi = String(valor || '').trim()
@@ -110,7 +111,7 @@ function criarBibliotecaAcademica({ db = defaultDb } = {}) {
     if (!title) throw new Error('O título da fonte é obrigatório.');
     const authors = Array.isArray(source.autores) ? source.autores : Array.isArray(source.authors) ? source.authors : [];
     const doi = normalizarDoi(source.doi);
-    const openalexId = normalizarOpenAlexId(source.openAlexId || source.openalex_id);
+    const openalexId = normalizarOpenAlexId(source.openAlexId || source.openalex_id || source.openAlexWorkId || source.idOpenAlex);
     const officialUrl = validarUrlHttps(source.urlPaginaArtigo || source.link || source.official_url);
     const pdfUrl = validarUrlHttps(source.pdfUrlVerificado || source.pdfUrl || source.pdf_url);
     const yearValue = Number(source.ano || source.publication_year);
@@ -210,6 +211,21 @@ function criarBibliotecaAcademica({ db = defaultDb } = {}) {
     return result.rows[0] || null;
   }
 
+  async function listProjectBibliography(projectId, { limit = 50, offset = 0 } = {}) {
+    const sources = await listProjectSources(projectId, { limit, offset });
+    return sources.map(source => ({
+      ...source,
+      reference_abnt: formatarReferenciaABNT({
+        autores: Array.isArray(source.authors) ? source.authors : [],
+        ano: source.publication_year,
+        titulo: source.title,
+        revista: source.journal,
+        link: source.official_url,
+        doi: source.doi_normalized
+      })
+    }));
+  }
+
   async function listProjectSources(projectId, { limit = 50, offset = 0 } = {}) {
     const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
     const safeOffset = Math.max(0, Number(offset) || 0);
@@ -297,6 +313,7 @@ function criarBibliotecaAcademica({ db = defaultDb } = {}) {
     getUserProjects,
     getOwnedProject,
     listProjectSources,
+    listProjectBibliography,
     updateReadingStatus,
     saveNote,
     listNotes,
