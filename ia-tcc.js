@@ -346,7 +346,7 @@ function selecionarTrechosRelevantes(texto, tema, objetivo, limite = 12000) {
 function normalizarParagrafoEvidencia(paragrafo) {
   // O modelo pode omitir ou reposicionar o marcador [F#] ao repetir o parágrafo
   // no objeto de evidência. O vínculo com a fonte continua sendo validado à parte.
-  return normalizarParaComparacao(String(paragrafo || '').replace(/\\[F\\d+\\]/g, ' '));
+  return normalizarParaComparacao(String(paragrafo || '').replace(/\[F\d+\]/g, ' '));
 }
 
 function chaveParagrafoFonte(paragrafo, fonteId) {
