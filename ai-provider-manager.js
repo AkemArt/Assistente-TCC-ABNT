@@ -1,9 +1,13 @@
-// Provedor alternativo gratuito via OpenRouter Free Models Router.
-// O modelo é FIXADO em "openrouter/free": não leia um nome de modelo pago do ambiente.
-// O OpenRouter informa preço $0 para este roteador e limita o plano gratuito a 50 req/dia
-// (20 req/min). O provedor pode ficar indisponível ou sem capacidade; a fila existente
-// continua sendo responsável pelas novas tentativas persistentes.
-const FREE_MODEL = 'openrouter/free';
+// Provedor alternativo gratuito via modelos gratuitos explícitos do OpenRouter.
+// Não usa openrouter/free: o roteador pode escolher modelos de raciocínio/classificação
+// que retornam reasoning ou saída estruturada sem message.content utilizável para redação.
+// A lista contém somente modelos de chat com saída textual e preço $0 verificado.
+// A disponibilidade e os limites continuam sujeitos ao OpenRouter e aos provedores.
+const FREE_MODELS = [
+  'google/gemma-4-31b-it:free',
+  'baidu/ernie-5.5-flash-preview:free'
+];
+const FREE_MODEL = FREE_MODELS[0];
 const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 
 function freeRouterPermitido() {
@@ -18,12 +22,24 @@ function converterConteudoGemini(contents) {
       if (typeof item === 'string') return item;
       if (item && typeof item.text === 'string') return item.text;
       return JSON.stringify(item);
-    }).join('\n');
+    }).join('\\n');
   }
   if (contents && typeof contents === 'object' && typeof contents.text === 'string') {
     return contents.text;
   }
   return JSON.stringify(contents ?? {});
+}
+
+function extrairTexto(message) {
+  let value = message?.content;
+  if (Array.isArray(value)) {
+    value = value.map(part => {
+      if (typeof part === 'string') return part;
+      if (part && typeof part.text === 'string') return part.text;
+      return '';
+    }).join('');
+  }
+  return typeof value === 'string' ? value.trim() : '';
 }
 
 async function gerarComFreeRouter(request, etapa) {
@@ -36,69 +52,74 @@ async function gerarComFreeRouter(request, etapa) {
 
   const config = request?.config || {};
   const prompt = converterConteudoGemini(request?.contents);
-  const payload = {
-    model: FREE_MODEL,
-    messages: [{ role: 'user', content: prompt }],
-    temperature: typeof config.temperature === 'number' ? config.temperature : 0.2
-  };
-  if (Number.isFinite(Number(config.maxOutputTokens)) && Number(config.maxOutputTokens) > 0) {
-    payload.max_tokens = Number(config.maxOutputTokens);
-  }
-  if (config.responseMimeType === 'application/json') {
-    payload.response_format = { type: 'json_object' };
+  const erros = [];
+
+  for (const model of FREE_MODELS) {
+    const payload = {
+      model,
+      messages: [{ role: 'user', content: prompt }],
+      temperature: typeof config.temperature === 'number' ? config.temperature : 0.2,
+      // Evita que modelos com modo de raciocínio consumam a saída sem produzir texto final.
+      reasoning: { enabled: false }
+    };
+    if (Number.isFinite(Number(config.maxOutputTokens)) && Number(config.maxOutputTokens) > 0) {
+      payload.max_tokens = Number(config.maxOutputTokens);
+    }
+    if (config.responseMimeType === 'application/json') {
+      payload.response_format = { type: 'json_object' };
+    }
+
+    try {
+      const response = await fetch(ENDPOINT, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + process.env.OPENROUTER_API_KEY,
+          'Content-Type': 'application/json',
+          'X-Title': 'Assistente TCC ABNT'
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(120000)
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detalhe = String(body?.error?.message || response.statusText || 'Erro sem detalhes').slice(0, 300);
+        erros.push(model + ': HTTP ' + response.status + ' - ' + detalhe);
+        console.warn('⚠️ OpenRouter Free: modelo ' + model + ' indisponível na etapa ' + etapa + '. Tentando o próximo.');
+        continue;
+      }
+
+      const choice = body?.choices?.[0];
+      const message = choice?.message || {};
+      const text = extrairTexto(message);
+      if (!text) {
+        const finishReason = String(choice?.finish_reason || 'ausente');
+        const hasReasoning = Boolean(message.reasoning || message.reasoning_details);
+        erros.push(model + ': resposta sem texto (finish_reason=' + finishReason +
+          ', reasoning=' + (hasReasoning ? 'presente' : 'ausente') + ')');
+        console.warn('⚠️ OpenRouter Free: modelo ' + model + ' não retornou texto na etapa ' + etapa + '. Tentando o próximo.');
+        continue;
+      }
+
+      console.log('🤖 [' + etapa + '] Provedor utilizado: OpenRouter Free (' + model + ').');
+      return {
+        text,
+        provider: 'openrouter-free',
+        model: body?.model || model,
+        candidates: []
+      };
+    } catch (error) {
+      erros.push(model + ': ' + String(error?.message || 'erro de rede').slice(0, 300));
+      console.warn('⚠️ OpenRouter Free: falha no modelo ' + model + ' na etapa ' + etapa + '. Tentando o próximo.');
+    }
   }
 
-  const response = await fetch(ENDPOINT, {
-    method: 'POST',
-    headers: {
-      Authorization: 'Bearer ' + process.env.OPENROUTER_API_KEY,
-      'Content-Type': 'application/json',
-      'X-Title': 'Assistente TCC ABNT'
-    },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(120000)
-  });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const detalhe = String(body?.error?.message || response.statusText || 'Erro sem detalhes').slice(0, 500);
-    const error = new Error('OpenRouter Free HTTP ' + response.status + ' durante ' + etapa + ': ' + detalhe);
-    error.status = response.status;
-    error.provider = 'openrouter-free';
-    throw error;
-  }
-
-  const choice = body?.choices?.[0];
-  const message = choice?.message || {};
-  let text = message.content;
-
-  // Alguns modelos servidos pelo roteador devolvem conteúdo em blocos, não em string.
-  if (Array.isArray(text)) {
-    text = text.map(part => typeof part === 'string' ? part : (part?.text || '')).join('');
-  }
-  if (typeof text !== 'string' || !text.trim()) {
-    const finishReason = String(choice?.finish_reason || 'ausente');
-    const refusal = typeof message.refusal === 'string' ? message.refusal.slice(0, 240) : '';
-    const hasReasoning = Boolean(message.reasoning || message.reasoning_details);
-    const error = new Error(
-      'OpenRouter Free retornou resposta sem texto utilizável na etapa ' + etapa +
-      ' (finish_reason=' + finishReason +
-      ', refusal=' + (refusal || 'não informado') +
-      ', reasoning=' + (hasReasoning ? 'presente, não utilizado como conteúdo' : 'ausente') + ').'
-    );
-    error.provider = 'openrouter-free';
-    error.finishReason = finishReason;
-    error.refusal = refusal || undefined;
-    throw error;
-  }
-
-  // Mantém o contrato que ia-tcc.js já consome: response.text.
-  // Não inventamos grounding/candidates: tarefas que exigem Google Search continuam no Gemini.
-  return {
-    text: text.trim(),
-    provider: 'openrouter-free',
-    model: body?.model || FREE_MODEL,
-    candidates: []
-  };
+  const error = new Error(
+    'Nenhum modelo gratuito do OpenRouter retornou texto utilizável na etapa ' + etapa +
+    '. Detalhes: ' + erros.join(' | ')
+  );
+  error.provider = 'openrouter-free';
+  error.status = erros.some(item => item.includes('HTTP 429')) ? 429 : undefined;
+  throw error;
 }
 
-module.exports = { freeRouterPermitido, gerarComFreeRouter, FREE_MODEL };
+module.exports = { freeRouterPermitido, gerarComFreeRouter, FREE_MODEL, FREE_MODELS };
