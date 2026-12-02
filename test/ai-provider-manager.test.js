@@ -1,35 +1,39 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { openAIFallbackPermitido } = require('../ai-provider-manager');
+const { freeRouterPermitido, FREE_MODEL } = require('../ai-provider-manager');
 
-test('fallback OpenAI permanece desativado por padrão', () => {
-  const flagAnterior = process.env.AI_ALLOW_PAID_OPENAI;
-  const chaveAnterior = process.env.OPENAI_API_KEY;
-  delete process.env.AI_ALLOW_PAID_OPENAI;
-  process.env.OPENAI_API_KEY = 'chave-de-teste';
+function withEnv(values, fn) {
+  const previous = {};
+  for (const key of Object.keys(values)) {
+    previous[key] = process.env[key];
+    if (values[key] === undefined) delete process.env[key];
+    else process.env[key] = values[key];
+  }
+  try { fn(); }
+  finally {
+    for (const key of Object.keys(values)) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  }
+}
 
-  assert.equal(openAIFallbackPermitido(), false);
-
-  if (flagAnterior === undefined) delete process.env.AI_ALLOW_PAID_OPENAI;
-  else process.env.AI_ALLOW_PAID_OPENAI = flagAnterior;
-  if (chaveAnterior === undefined) delete process.env.OPENAI_API_KEY;
-  else process.env.OPENAI_API_KEY = chaveAnterior;
+test('OpenRouter Free permanece desativado por padrão', () => {
+  withEnv({ AI_ALLOW_FREE_ROUTER: undefined, OPENROUTER_API_KEY: 'test-key' }, () => {
+    assert.equal(freeRouterPermitido(), false);
+  });
 });
 
-test('fallback OpenAI exige ativação explícita e chave', () => {
-  const flagAnterior = process.env.AI_ALLOW_PAID_OPENAI;
-  const chaveAnterior = process.env.OPENAI_API_KEY;
+test('OpenRouter Free exige ativação explícita e chave', () => {
+  withEnv({ AI_ALLOW_FREE_ROUTER: 'true', OPENROUTER_API_KEY: undefined }, () => {
+    assert.equal(freeRouterPermitido(), false);
+  });
+  withEnv({ AI_ALLOW_FREE_ROUTER: 'true', OPENROUTER_API_KEY: 'test-key' }, () => {
+    assert.equal(freeRouterPermitido(), true);
+  });
+});
 
-  process.env.AI_ALLOW_PAID_OPENAI = 'true';
-  delete process.env.OPENAI_API_KEY;
-  assert.equal(openAIFallbackPermitido(), false);
-
-  process.env.OPENAI_API_KEY = 'chave-de-teste';
-  assert.equal(openAIFallbackPermitido(), true);
-
-  if (flagAnterior === undefined) delete process.env.AI_ALLOW_PAID_OPENAI;
-  else process.env.AI_ALLOW_PAID_OPENAI = flagAnterior;
-  if (chaveAnterior === undefined) delete process.env.OPENAI_API_KEY;
-  else process.env.OPENAI_API_KEY = chaveAnterior;
+test('provedor alternativo está fixado no roteador gratuito', () => {
+  assert.equal(FREE_MODEL, 'openrouter/free');
 });
