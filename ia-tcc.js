@@ -61,7 +61,7 @@ function erroPermiteFallbackModelo(error) {
 }
 
 async function gerarConteudoGeminiComModelo(ai, request, etapa) {
-  const esperas = [1500, 4000];
+  const esperas = [2000, 6000];
   for (let tentativa = 0; tentativa <= esperas.length; tentativa += 1) {
     try {
       const resposta = await ai.models.generateContent(request);
@@ -72,7 +72,12 @@ async function gerarConteudoGeminiComModelo(ai, request, etapa) {
     } catch (error) {
       if (!erroGeminiTransitorio(error) || tentativa === esperas.length) {
         const mensagem = String(error?.message || 'Erro sem detalhes');
-        throw new Error('Falha na API Gemini durante ' + etapa + ': ' + mensagem);
+        const erro = new Error('Falha na API Gemini durante ' + etapa + ': ' + mensagem);
+        erro.name = error?.name || 'GeminiError';
+        erro.status = error?.status;
+        erro.code = error?.code;
+        erro.cause = error;
+        throw erro;
       }
       console.warn('⚠️ Gemini temporariamente indisponível em ' + etapa +
         '. Nova tentativa ' + (tentativa + 1) + '/' + esperas.length +
@@ -87,18 +92,31 @@ async function gerarConteudoGeminiComRetry(ai, request, etapa) {
   const { model: _ignorado, ...restante } = request;
   const modelos = listarModelosGemini();
   let ultimoErro;
+
   for (const modelo of modelos) {
     try {
       const resposta = await gerarConteudoGeminiComModelo(ai, { ...restante, model: modelo }, etapa);
       modeloGeminiAtivo = modelo;
+      console.log('🤖 [' + etapa + '] Provedor utilizado: Gemini (' + modelo + ').');
       return resposta;
     } catch (error) {
       ultimoErro = error;
+      if (erroCotaContaGemini(error)) break;
       if (!erroPermiteFallbackModelo(error)) throw error;
-      console.warn('⚠️ Modelo Gemini "' + modelo + '" indisponível em ' + etapa + '; tentando o próximo da lista.');
+      console.warn('⚠️ Modelo Gemini "' + modelo + '" indisponível em ' + etapa +
+        '; tentando o próximo modelo configurado.');
     }
   }
-  throw ultimoErro || new Error('Nenhum modelo Gemini disponível na etapa ' + etapa + '.');
+
+  // A busca Google Grounding não é substituída por texto sem fontes verificadas.
+  const possuiGoogleSearch = (request?.config?.tools || []).some(tool => tool?.googleSearch);
+  if (!possuiGoogleSearch && openAIFallbackPermitido()) {
+    const resposta = await gerarComOpenAI(request, etapa);
+    console.warn('🔁 [' + etapa + '] Gemini indisponível; fallback OpenAI explicitamente habilitado.');
+    return resposta;
+  }
+
+  throw ultimoErro || new Error('Nenhum provedor de IA disponível na etapa ' + etapa + '.');
 }
 
 function ordenarFontesBibliografia(fontes) {
