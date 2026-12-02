@@ -13,12 +13,38 @@ function erroCotaContaGemini(error) {
     /RESOURCE_EXHAUSTED|You exceeded your current quota|check your plan and billing|quota exceeded|insufficient quota|billing details/i.test(mensagem);
 }
 
+function erroFalhaRedeGemini(error) {
+  const nome = String(error?.name || '');
+  const codigo = String(error?.code || error?.cause?.code || '').toUpperCase();
+  const mensagem = String(error?.message || '') + ' ' + String(error?.cause?.message || '');
+  return ['AbortError', 'TimeoutError'].includes(nome) ||
+    ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT'].includes(codigo) ||
+    /timed?\s*out|timeout|fetch failed|socket hang up|network error|connection reset|connection refused|temporary failure in name resolution/i.test(mensagem);
+}
+
 function erroGeminiTransitorio(error) {
   if (erroCotaContaGemini(error)) return false;
   const status = String(error?.status || error?.code || '').toUpperCase();
   const mensagem = String(error?.message || '');
-  return ['429', '500', '502', '503', '504', 'RESOURCE_EXHAUSTED', 'UNAVAILABLE', 'INTERNAL'].includes(status) ||
-    /HTTP\s*(429|500|502|503|504)|RESOURCE_EXHAUSTED|UNAVAILABLE|temporarily unavailable|overloaded/i.test(mensagem);
+  return erroFalhaRedeGemini(error) ||
+    ['408', '429', '500', '502', '503', '504', 'RESOURCE_EXHAUSTED', 'UNAVAILABLE', 'INTERNAL'].includes(status) ||
+    /HTTP\s*(408|429|500|502|503|504)|RESOURCE_EXHAUSTED|UNAVAILABLE|temporarily unavailable|overloaded/i.test(mensagem);
+}
+
+function obterTimeoutGeminiMs() {
+  const configurado = Number(process.env.GEMINI_TIMEOUT_MS);
+  if (!Number.isFinite(configurado) || configurado <= 0) return 180000;
+  return Math.min(600000, Math.max(30000, Math.floor(configurado)));
+}
+
+function criarClienteGemini(apiKey) {
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      timeout: obterTimeoutGeminiMs(),
+      retryOptions: { attempts: 1 }
+    }
+  });
 }
 
 // Prioriza os modelos estáveis mais recentes e mantém dois fallbacks atuais.
@@ -61,7 +87,7 @@ function erroPermiteFallbackModelo(error) {
 }
 
 async function gerarConteudoGeminiComModelo(ai, request, etapa) {
-  const esperas = [2000, 6000];
+  const esperas = [2500];
   for (let tentativa = 0; tentativa <= esperas.length; tentativa += 1) {
     try {
       const resposta = await ai.models.generateContent(request);
@@ -112,7 +138,7 @@ async function gerarConteudoGeminiComRetry(ai, request, etapa) {
       return resposta;
     } catch (error) {
       ultimoErro = error;
-      if (erroCotaContaGemini(error)) break;
+      if (erroCotaContaGemini(error) || erroFalhaRedeGemini(error)) break;
       if (!erroPermiteFallbackModelo(error)) throw error;
       console.warn('⚠️ Modelo Gemini "' + modelo + '" indisponível em ' + etapa +
         '; tentando o próximo modelo configurado.');
@@ -320,7 +346,7 @@ function selecionarTrechosRelevantes(texto, tema, objetivo, limite = 12000) {
 function normalizarParagrafoEvidencia(paragrafo) {
   // O modelo pode omitir ou reposicionar o marcador [F#] ao repetir o parágrafo
   // no objeto de evidência. O vínculo com a fonte continua sendo validado à parte.
-  return normalizarParaComparacao(String(paragrafo || '').replace(/\\[F\\d+\\]/g, ' '));
+  return normalizarParaComparacao(String(paragrafo || '').replace(/\[F\d+\]/g, ' '));
 }
 
 function chaveParagrafoFonte(paragrafo, fonteId) {
@@ -376,11 +402,34 @@ function validarEvidenciasTextuais(dados, fontes) {
 
   const evidenciasValidadas = new Map();
   for (const evidencia of dados.evidencias) {
-    if (!evidencia || typeof evidencia.paragrafo !== 'string' ||
-        typeof evidencia.fonteId !== 'string' || typeof evidencia.trecho !== 'string') {
+    if (!evidencia || typeof evidencia.fonteId !== 'string' || typeof evidencia.trecho !== 'string') {
       throw new Error('A estrutura de evidências retornada pela IA está incompleta.');
     }
-    const correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, evidencia.fonteId, paragrafosComCitacao);
+    let correspondencia = null;
+
+    // Preferência pelo vínculo estrutural (seção + índice), que evita depender
+    // da cópia literal de parágrafos longos feita pelo modelo.
+    if (typeof evidencia.secao === 'string' && Number.isInteger(evidencia.indiceParagrafo)) {
+      const secoesPermitidas = new Set(secoes);
+      const lista = secoesPermitidas.has(evidencia.secao) ? dados[evidencia.secao] : null;
+      const paragrafoIndexado = Array.isArray(lista) ? lista[evidencia.indiceParagrafo] : null;
+      const marcadorEsperado = '[F' + Number(evidencia.fonteId.replace(/^F/i, '')) + ']';
+      if (typeof paragrafoIndexado === 'string' &&
+          Number.isInteger(evidencia.indiceParagrafo) &&
+          evidencia.indiceParagrafo >= 0 &&
+          paragrafoIndexado.match(/\[F\d+\]/g)?.includes(marcadorEsperado)) {
+        const chaveIndexada = chaveParagrafoFonte(paragrafoIndexado, evidencia.fonteId);
+        if (paragrafosComCitacao.has(chaveIndexada)) {
+          correspondencia = { chave: chaveIndexada, registro: paragrafosComCitacao.get(chaveIndexada) };
+        }
+      }
+    }
+
+    // Compatibilidade com respostas antigas: só aceita cópia exata ou
+    // correspondência textual única e muito próxima.
+    if (!correspondencia && typeof evidencia.paragrafo === 'string') {
+      correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, evidencia.fonteId, paragrafosComCitacao);
+    }
     if (!correspondencia) {
       throw new Error('A evidência não pôde ser vinculada com segurança a um parágrafo citado. A fonte e o trecho literal não foram alterados.');
     }
@@ -701,7 +750,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
     throw new Error('Nenhuma fonte acadêmica foi localizada. Não será gerada uma redação com referências presumidas.');
   }
 
-  const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
+  const ai = apiKey ? criarClienteGemini(apiKey) : null;
   const fontesComResumo = fontes.filter(f => f.resumo && f.resumo.trim());
   const fontesText = fontes.map(fonte => {
     return [
@@ -760,9 +809,9 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
     ' "conclusao": ["parágrafos coerentes com o objetivo, as fontes e as limitações, sem inventar resultados"],',
     ' "limitacoes": ["limitações concretas das fontes recuperadas"],',
     ' "verificacoes": ["itens que o estudante deve conferir nos textos originais"],',
-    ' "evidencias": [{"paragrafo":"copie exatamente um parágrafo citado, incluindo seu marcador [F1]","fonteId":"F1","trecho":"copie literalmente um trecho contínuo de 3 a 25 palavras do texto integral disponibilizado ou, se indisponível, do resumo da fonte, sem alterar palavras"}]',
+    ' "evidencias": [{"secao":"introducao|fundamentacaoTeorica|discussao|conclusao|metodologia|problemaPesquisa|objetivos","indiceParagrafo":0,"fonteId":"F1","trecho":"copie literalmente um trecho contínuo de 3 a 25 palavras do texto integral disponibilizado ou, se indisponível, do resumo da fonte, sem alterar palavras"}]',
     '}',
-    '12A. Para CADA parágrafo que contenha [F#], inclua um objeto em evidencias para CADA fonte citada nele. O campo paragrafo deve ser a cópia integral e exata do parágrafo; fonteId deve ser o identificador citado; trecho deve ser uma passagem contínua de 3 a 25 palavras, copiada literalmente do texto integral disponibilizado ou, se ele não existir, do resumo.',
+    '12A. Para CADA parágrafo que contenha [F#], inclua um objeto em evidencias para CADA fonte citada nele. Informe secao com o nome exato da chave JSON, indiceParagrafo começando em zero dentro dessa seção, fonteId exatamente como aparece no marcador e trecho literal contínuo de 3 a 25 palavras. Não copie nem reescreva o parágrafo: o vínculo será feito pelo índice estrutural.',
     '12B. O trecho literal precisa apoiar diretamente a afirmação do parágrafo. Não escolha uma frase apenas por conter palavras parecidas. Se não houver trecho que sustente a afirmação, reescreva-a como limitação/pergunta em aberto, sem citação afirmativa.',
     '12C. Não use uma fonte para sustentar afirmação sobre população, método, efeito, resultado ou contexto diferente daquele descrito no texto recuperado.',
     '12D. Dê preferência ao texto integral extraído de PDF aberto. Quando só houver resumo, limite a afirmação ao que o resumo efetivamente informa e nunca sugira que o artigo completo foi lido.'
@@ -983,7 +1032,7 @@ async function gerarRascunhoComPesquisa({ tema, objetivo, limite = 8, pageCount 
     throw new Error('GEMINI_API_KEY não configurada e OpenRouter Free desativado. Configure uma chave OpenRouter gratuita ou aguarde a disponibilidade do Gemini.');
   }
   if (!tema || !String(tema).trim()) throw new Error('Informe o tema do TCC.');
-  const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
+  const ai = apiKey ? criarClienteGemini(apiKey) : null;
 
   // Economia de cota: as consultas bibliográficas são derivadas deterministicamente
   // do tema/objetivo pelo módulo de pesquisa. Assim, não gastamos uma chamada Gemini
@@ -1034,5 +1083,8 @@ module.exports = {
   validarCitacoesConsagradas,
   formatarCitacaoConsagrada,
   listarModelosGemini,
-  erroPermiteFallbackModelo
+  erroPermiteFallbackModelo,
+  erroGeminiTransitorio,
+  erroFalhaRedeGemini,
+  obterTimeoutGeminiMs
 };

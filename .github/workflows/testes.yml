@@ -1,0 +1,26 @@
+name: Testes automatizados
+
+on:
+  push:
+    branches:
+      - feat/fluxo-academico-integrado
+  pull_request:
+    branches:
+      - main
+      - feat/ai-provider-fallback-zero-cost
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Instalar dependências
+        run: npm ci
+      - name: Executar testes
+        run: npm test

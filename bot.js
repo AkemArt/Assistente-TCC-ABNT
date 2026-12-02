@@ -22,6 +22,7 @@ const {
 const db = require('./database');
 const stats = require('./stats');
 const tccProjects = require('./tcc-projects');
+const academicLibrary = require('./tcc-academic-library');
 const generationQueue = require('./tcc-generation-queue');
 const auth = require('./auth');
 const feedback = require('./feedback');
@@ -392,6 +393,44 @@ function getSlashCommands() {
       .setDescription('Iniciar um novo projeto de TCC (Word + PowerPoint)'),
 
     new SlashCommandBuilder()
+      .setName('meus_tccs')
+      .setDescription('Listar seus projetos acadêmicos'),
+
+    new SlashCommandBuilder()
+      .setName('pesquisar_fontes')
+      .setDescription('Pesquisar artigos e salvar na biblioteca de um projeto')
+      .addIntegerOption(option => option.setName('projeto').setDescription('Número do projeto em /meus_tccs').setRequired(true).setMinValue(1))
+      .addStringOption(option => option.setName('tema').setDescription('Tema específico para a pesquisa (opcional)').setRequired(false).setMaxLength(250)),
+
+    new SlashCommandBuilder()
+      .setName('bibliografia_tcc')
+      .setDescription('Consultar as fontes salvas na biblioteca do projeto')
+      .addIntegerOption(option => option.setName('projeto').setDescription('Número do projeto em /meus_tccs').setRequired(true).setMinValue(1)),
+
+    new SlashCommandBuilder()
+      .setName('fichamento')
+      .setDescription('Salvar fichamento, citação ou anotação acadêmica')
+      .addIntegerOption(option => option.setName('projeto').setDescription('Número do projeto em /meus_tccs').setRequired(true).setMinValue(1))
+      .addStringOption(option => option.setName('tipo').setDescription('Tipo de anotação').setRequired(true)
+        .addChoices(
+          { name: 'Fichamento', value: 'fichamento' },
+          { name: 'Resumo', value: 'summary' },
+          { name: 'Conceito', value: 'concept' },
+          { name: 'Citação', value: 'quote' },
+          { name: 'Capítulo', value: 'chapter' },
+          { name: 'Anotação geral', value: 'general' }
+        ))
+      .addStringOption(option => option.setName('conteudo').setDescription('Conteúdo do fichamento ou anotação').setRequired(true).setMaxLength(4000))
+      .addIntegerOption(option => option.setName('fonte').setDescription('ID da fonte na bibliografia (opcional)').setRequired(false).setMinValue(1))
+      .addStringOption(option => option.setName('titulo').setDescription('Título da anotação (opcional)').setRequired(false).setMaxLength(100))
+      .addStringOption(option => option.setName('pagina').setDescription('Página consultada (opcional)').setRequired(false).setMaxLength(30)),
+
+    new SlashCommandBuilder()
+      .setName('meus_fichamentos')
+      .setDescription('Consultar os fichamentos salvos no projeto')
+      .addIntegerOption(option => option.setName('projeto').setDescription('Número do projeto em /meus_tccs').setRequired(true).setMinValue(1)),
+
+    new SlashCommandBuilder()
       .setName('estatisticas')
       .setDescription('Ver estatísticas de uso do bot de TCC'),
 
@@ -589,6 +628,10 @@ client.once(Events.ClientReady, () => {
 
   tccProjects.initTccProjects().catch(error => {
     console.error('❌ Falha ao preparar projetos de TCC:', error);
+  });
+
+  academicLibrary.initAcademicLibrary().catch(error => {
+    console.error('❌ Falha ao preparar biblioteca acadêmica:', describeError(error));
   });
 
   iniciarWorkerFilaTcc().catch(error => {
@@ -1398,6 +1441,126 @@ client.on(Events.InteractionCreate, async interaction => {
           ? '⏸️ **A geração está temporariamente indisponível.** Sua solicitação não foi apresentada como concluída e nenhum arquivo foi gerado. Aguarde alguns minutos e tente novamente. Se o problema continuar, acompanhe o canal #status-do-bot.'
           : '❌ **Não foi possível gerar o rascunho ou pesquisar as fontes.** Nenhum arquivo foi gerado. Tente novamente mais tarde ou revise o tema. Se o bot estiver indisponível, acompanhe o canal #status-do-bot.'
       });
+    }
+  }
+
+  if (interaction.commandName === 'meus_tccs') {
+    const allowed = await ensureAuthenticated(interaction);
+    if (!allowed) return;
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      const projetos = await academicLibrary.getUserProjects(interaction.user.id);
+      if (!projetos.length) {
+        return interaction.editReply('📚 Você ainda não tem projetos cadastrados. Use `/iniciar_tcc` para começar.');
+      }
+      const linhas = projetos.map(p => `**#${p.id} — ${String(p.title || 'Sem título').slice(0, 120)}**`).join('\n').slice(0, 1500);
+      return interaction.editReply('📚 **Seus projetos acadêmicos**\n' + linhas + '\n\nUse o número do projeto nos comandos `/pesquisar_fontes` e `/fichamento`.');
+    } catch (error) {
+      console.error('Erro ao listar projetos acadêmicos:', describeError(error));
+      return interaction.editReply('❌ Não foi possível consultar seus projetos agora.');
+    }
+  }
+
+  if (interaction.commandName === 'pesquisar_fontes') {
+    const allowed = await ensureAuthenticated(interaction);
+    if (!allowed) return;
+    const projectId = interaction.options.getInteger('projeto');
+    const tema = interaction.options.getString('tema');
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      const projeto = await academicLibrary.getOwnedProject(projectId, interaction.user.id);
+      if (!projeto) return interaction.editReply('🔒 Projeto não encontrado na sua conta.');
+      const fontes = await tccProjects.searchAcademicSources({
+        title: tema || projeto.title,
+        objective: projeto.objective || ''
+      }, 8);
+      if (!Array.isArray(fontes)) throw new Error('A pesquisa não retornou uma lista válida de fontes.');
+      let salvas = 0;
+      for (const fonte of fontes) {
+        await academicLibrary.saveSource(fonte, { projectId, addedBy: interaction.user.id });
+        salvas += 1;
+      }
+      const lista = fontes.map((f, i) =>
+        `**${i + 1}. ${String(f.titulo || '').slice(0, 180)}**\n` +
+        `${(f.autores || []).slice(0, 3).join('; ')} (${f.ano || 's.d.'}) · DOI: ${f.doi || 'não informado'}\n` +
+        `${f.urlPaginaArtigo || f.link || ''}`
+      ).join('\n\n').slice(0, 1500);
+      return interaction.editReply(`🔎 Pesquisa concluída: **${salvas} fonte(s) adicionadas ou atualizadas** na biblioteca do projeto #${projectId}.\n\n` + lista);
+    } catch (error) {
+      console.error('Erro ao pesquisar fontes:', describeError(error));
+      return interaction.editReply('❌ Não foi possível pesquisar e salvar as fontes. ' + String(error?.message || '').slice(0, 500));
+    }
+  }
+
+  if (interaction.commandName === 'bibliografia_tcc') {
+    const allowed = await ensureAuthenticated(interaction);
+    if (!allowed) return;
+    const projectId = interaction.options.getInteger('projeto');
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      const projeto = await academicLibrary.getOwnedProject(projectId, interaction.user.id);
+      if (!projeto) return interaction.editReply('🔒 Projeto não encontrado na sua conta.');
+      const fontes = await academicLibrary.listProjectBibliography(projectId, { limit: 8 });
+      if (!fontes.length) return interaction.editReply('📚 A biblioteca deste projeto ainda está vazia. Use `/pesquisar_fontes`.');
+      const linhas = fontes.map((f, i) =>
+        `**${i + 1}. ${String(f.title || '').slice(0, 150)}**\n` +
+        `${Array.isArray(f.authors) ? f.authors.slice(0, 3).join('; ') : ''} (${f.publication_year || 's.d.'})\n` +
+        `ABNT: ${String(f.reference_abnt || '').slice(0, 260)}\n` +
+        `Leitura: ${f.reading_status} · DOI: ${f.doi_normalized || 'não informado'}`
+      ).join('\n\n').slice(0, 1600);
+      return interaction.editReply(`📖 **Bibliografia — projeto #${projectId}**\n` + linhas);
+    } catch (error) {
+      console.error('Erro ao listar bibliografia:', describeError(error));
+      return interaction.editReply('❌ Não foi possível consultar a bibliografia.');
+    }
+  }
+
+  if (interaction.commandName === 'fichamento') {
+    const allowed = await ensureAuthenticated(interaction);
+    if (!allowed) return;
+    const projectId = interaction.options.getInteger('projeto');
+    const sourceId = interaction.options.getInteger('fonte');
+    const tipo = interaction.options.getString('tipo');
+    const titulo = interaction.options.getString('titulo') || '';
+    const conteudo = interaction.options.getString('conteudo');
+    const pagina = interaction.options.getString('pagina') || '';
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      const projeto = await academicLibrary.getOwnedProject(projectId, interaction.user.id);
+      if (!projeto) return interaction.editReply('🔒 Projeto não encontrado na sua conta.');
+      const fontes = await academicLibrary.listProjectSources(projectId, { limit: 100 });
+      if (sourceId && !fontes.some(f => Number(f.id) === sourceId)) {
+        return interaction.editReply('⚠️ Essa fonte não está vinculada à biblioteca do projeto.');
+      }
+      const nota = await academicLibrary.saveNote({
+        projectId, sourceId: sourceId || null, noteType: tipo,
+        title: titulo, content: conteudo, pageLabel: pagina,
+        createdBy: interaction.user.id
+      });
+      return interaction.editReply(`✅ ${tipo === 'fichamento' ? 'Fichamento' : 'Anotação'} salvo com sucesso. ID: #${nota.id}.`);
+    } catch (error) {
+      console.error('Erro ao salvar fichamento:', describeError(error));
+      return interaction.editReply('❌ Não foi possível salvar seu fichamento. ' + String(error?.message || '').slice(0, 300));
+    }
+  }
+
+  if (interaction.commandName === 'meus_fichamentos') {
+    const allowed = await ensureAuthenticated(interaction);
+    if (!allowed) return;
+    const projectId = interaction.options.getInteger('projeto');
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      const projeto = await academicLibrary.getOwnedProject(projectId, interaction.user.id);
+      if (!projeto) return interaction.editReply('🔒 Projeto não encontrado na sua conta.');
+      const notas = await academicLibrary.listNotes(projectId, { limit: 20 });
+      if (!notas.length) return interaction.editReply('📝 Ainda não há fichamentos neste projeto.');
+      const lista = notas.map((n, i) =>
+        `**${i + 1}. ${n.title || n.note_type}** · ${n.source_title || 'Sem fonte vinculada'}\n${String(n.content).slice(0, 450)}`
+      ).join('\n\n').slice(0, 1600);
+      return interaction.editReply(`📝 **Fichamentos do projeto #${projectId}**\n` + lista);
+    } catch (error) {
+      console.error('Erro ao consultar fichamentos:', describeError(error));
+      return interaction.editReply('❌ Não foi possível consultar os fichamentos.');
     }
   }
 

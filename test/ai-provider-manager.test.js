@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { freeRouterPermitido, gerarComFreeRouter, FREE_MODEL } = require('../ai-provider-manager');
+const { freeRouterPermitido, gerarComFreeRouter, FREE_MODEL, FREE_MODELS } = require('../ai-provider-manager');
 
 async function withEnv(values, fn) {
   const previous = {};
@@ -34,11 +34,15 @@ test('OpenRouter Free exige ativação explícita e chave', async () => {
   });
 });
 
-test('provedor alternativo está fixado no roteador gratuito', async () => {
-  assert.equal(FREE_MODEL, 'openrouter/free');
+test('provedor alternativo usa modelos de chat gratuitos explícitos', async () => {
+  assert.equal(FREE_MODEL, 'google/gemma-4-31b-it:free');
+  assert.deepEqual(FREE_MODELS, [
+    'google/gemma-4-31b-it:free',
+    'baidu/ernie-5.5-flash-preview:free'
+  ]);
 });
 
-test('gera conteúdo pelo endpoint compatível e preserva response.text', async () => {
+test('gera conteúdo e preserva response.text', async () => {
   await withEnv({ AI_ALLOW_FREE_ROUTER: 'true', OPENROUTER_API_KEY: 'test-key' }, async () => {
     const originalFetch = global.fetch;
     let chamada;
@@ -48,7 +52,7 @@ test('gera conteúdo pelo endpoint compatível e preserva response.text', async 
         ok: true,
         status: 200,
         json: async () => ({
-          model: 'provider/free-model',
+          model: FREE_MODEL,
           choices: [{ message: { content: '{"ok":true}' } }]
         })
       };
@@ -62,12 +66,39 @@ test('gera conteúdo pelo endpoint compatível e preserva response.text', async 
 
       assert.equal(chamada.url, 'https://openrouter.ai/api/v1/chat/completions');
       assert.equal(chamada.options.headers.Authorization, 'Bearer test-key');
-      assert.equal(chamada.body.model, 'openrouter/free');
+      assert.equal(chamada.body.model, FREE_MODEL);
+      assert.deepEqual(chamada.body.reasoning, { enabled: false });
       assert.deepEqual(chamada.body.response_format, { type: 'json_object' });
       assert.equal(chamada.body.max_tokens, 300);
       assert.equal(result.text, '{"ok":true}');
       assert.deepEqual(result.candidates, []);
       assert.equal(result.provider, 'openrouter-free');
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+});
+
+test('tenta o segundo modelo se o primeiro responder sem texto', async () => {
+  await withEnv({ AI_ALLOW_FREE_ROUTER: 'true', OPENROUTER_API_KEY: 'test-key' }, async () => {
+    const originalFetch = global.fetch;
+    const models = [];
+    global.fetch = async (_url, options) => {
+      const body = JSON.parse(options.body);
+      models.push(body.model);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => models.length === 1
+          ? { choices: [{ message: { reasoning: 'internal only' } }] }
+          : { model: body.model, choices: [{ message: { content: 'Texto final utilizável.' } }] }
+      };
+    };
+    try {
+      const result = await gerarComFreeRouter({ contents: 'Escreva.' }, 'teste de fallback');
+      assert.deepEqual(models, FREE_MODELS);
+      assert.equal(result.text, 'Texto final utilizável.');
+      assert.equal(result.model, FREE_MODELS[1]);
     } finally {
       global.fetch = originalFetch;
     }
@@ -91,21 +122,31 @@ test('não chama a rede quando o provedor gratuito está desativado', async () =
   });
 });
 
-test('converte erro HTTP em erro identificável sem ocultar o status', async () => {
+test('converte erro HTTP em erro identificável e tenta o fallback', async () => {
   await withEnv({ AI_ALLOW_FREE_ROUTER: 'true', OPENROUTER_API_KEY: 'test-key' }, async () => {
     const originalFetch = global.fetch;
-    global.fetch = async () => ({
-      ok: false,
-      status: 429,
-      statusText: 'Too Many Requests',
-      json: async () => ({ error: { message: 'Daily limit reached' } })
-    });
+    let chamadas = 0;
+    global.fetch = async (_url, options) => {
+      chamadas += 1;
+      if (chamadas === 1) {
+        return {
+          ok: false,
+          status: 429,
+          statusText: 'Too Many Requests',
+          json: async () => ({ error: { message: 'Daily limit reached' } })
+        };
+      }
+      const body = JSON.parse(options.body);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ model: body.model, choices: [{ message: { content: 'Fallback OK.' } }] })
+      };
+    };
     try {
-      await assert.rejects(
-        gerarComFreeRouter({ contents: 'teste' }, 'teste'),
-        error => error.status === 429 && error.provider === 'openrouter-free' &&
-          /Daily limit reached/.test(error.message)
-      );
+      const result = await gerarComFreeRouter({ contents: 'teste' }, 'fallback HTTP');
+      assert.equal(chamadas, 2);
+      assert.equal(result.text, 'Fallback OK.');
     } finally {
       global.fetch = originalFetch;
     }
