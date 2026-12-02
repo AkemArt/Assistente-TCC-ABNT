@@ -1717,6 +1717,24 @@ function validarTokenWorker(authorization, tokenEsperado) {
 }
 
 const server = http.createServer((req, res) => {
+  // Endpoint público usado por um monitor externo para avisar no Discord
+  // quando o serviço cai e quando volta. Só responde saudável após conectar ao Discord.
+  if ((req.method === 'GET' || req.method === 'HEAD') && req.url === '/healthz') {
+    const pronto = client.isReady();
+    const payload = JSON.stringify({
+      status: pronto ? 'online' : 'starting',
+      service: 'assistente-tcc-abnt',
+      timestamp: new Date().toISOString()
+    });
+    res.writeHead(pronto ? 200 : 503, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...(pronto ? {} : { 'Retry-After': '15' })
+    });
+    res.end(req.method === 'HEAD' ? undefined : payload);
+    return;
+  }
+
   if (req.method === 'POST' && req.url === '/internal/queue/tick') {
     const tokenEsperado = process.env.QUEUE_WORKER_TOKEN;
     if (!tokenEsperado) {
