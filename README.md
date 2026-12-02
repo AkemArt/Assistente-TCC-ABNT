@@ -54,3 +54,18 @@ AI_ALLOW_FREE_ROUTER=false
 ```
 
 Execute os testes com `npm test`.
+
+
+## Monitoramento e avisos de disponibilidade
+
+O servidor HTTP disponibiliza `GET /healthz` para monitoramento externo. A rota responde **200** somente quando o processo do Discord está conectado e pronto; durante a inicialização ou quando o bot não está pronto, responde **503**. O endpoint não expõe tokens nem dados dos usuários.
+
+### Configurar o canal #status-do-bot
+
+1. No servidor do Discord, crie um canal de texto chamado `#status-do-bot`.
+2. Nas permissões do canal, permita que os membros leiam as mensagens e impeça que membros comuns enviem mensagens.
+3. Para alertas mesmo quando o bot estiver desligado, configure um monitor externo HTTP (por exemplo, UptimeRobot) para consultar `https://SEU-ENDERECO-PUBLICO/healthz` a cada 5 minutos.
+4. No monitor externo, configure uma integração de notificação do Discord ou webhook para publicar no canal `#status-do-bot` quando o monitor ficar **Down** e quando voltar a **Up**. Use um webhook criado nas configurações do próprio canal. Guarde a URL do webhook em local seguro e nunca a publique no GitHub.
+5. Personalize os avisos para dizer que a indisponibilidade pode ser causada por hospedagem, reinicialização ou falha de rede. O monitor detecta que o serviço não responde; ele **não consegue confirmar sozinho** que a causa foi o fim dos créditos do Railway nem prever o horário exato da renovação.
+
+**Importante:** o endpoint e as mensagens do bot não conseguem funcionar enquanto o Railway mantém o serviço desligado. O aviso de queda depende do monitor externo, que precisa permanecer ativo independentemente do Railway. A fila de tarefas só poderá retomar o processamento quando o bot voltar e o banco PostgreSQL continuar acessível.
