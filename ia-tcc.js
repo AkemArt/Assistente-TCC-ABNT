@@ -93,7 +93,13 @@ async function gerarConteudoGeminiComRetry(ai, request, etapa) {
   const modelos = listarModelosGemini();
   let ultimoErro;
 
+  const possuiGoogleSearch = (request?.config?.tools || []).some(tool => tool?.googleSearch);
   if (!ai) {
+    // OpenRouter não oferece o grounding do Google. Não use fallback para tarefas
+    // cuja validade depende de resultados e metadados de busca verificados.
+    if (possuiGoogleSearch) {
+      throw new Error('Esta etapa exige Google Search Grounding do Gemini. O provedor alternativo não substitui a pesquisa fundamentada.');
+    }
     if (freeRouterPermitido()) return gerarComFreeRouter(request, etapa);
     throw new Error('Nenhum provedor de IA configurado.');
   }
@@ -114,7 +120,6 @@ async function gerarConteudoGeminiComRetry(ai, request, etapa) {
   }
 
   // A busca Google Grounding não é substituída por texto sem fontes verificadas.
-  const possuiGoogleSearch = (request?.config?.tools || []).some(tool => tool?.googleSearch);
   if (!possuiGoogleSearch && freeRouterPermitido()) {
     const resposta = await gerarComFreeRouter(request, etapa);
     console.warn('🔁 [' + etapa + '] Gemini indisponível; fallback OpenRouter Free explicitamente habilitado.');
