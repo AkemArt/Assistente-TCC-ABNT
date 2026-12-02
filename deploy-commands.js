@@ -16,6 +16,44 @@ const commands = [
     .setDescription('Iniciar um novo projeto de TCC'),
 
   new SlashCommandBuilder()
+    .setName('meus_tccs')
+    .setDescription('Listar seus projetos acadêmicos'),
+
+  new SlashCommandBuilder()
+    .setName('pesquisar_fontes')
+    .setDescription('Pesquisar artigos e salvar na biblioteca de um projeto')
+    .addIntegerOption(option => option.setName('projeto').setDescription('Número do projeto em /meus_tccs').setRequired(true).setMinValue(1))
+    .addStringOption(option => option.setName('tema').setDescription('Tema específico para a pesquisa (opcional)').setRequired(false).setMaxLength(250)),
+
+  new SlashCommandBuilder()
+    .setName('bibliografia_tcc')
+    .setDescription('Consultar as fontes salvas na biblioteca do projeto')
+    .addIntegerOption(option => option.setName('projeto').setDescription('Número do projeto em /meus_tccs').setRequired(true).setMinValue(1)),
+
+  new SlashCommandBuilder()
+    .setName('fichamento')
+    .setDescription('Salvar fichamento, citação ou anotação acadêmica')
+    .addIntegerOption(option => option.setName('projeto').setDescription('Número do projeto em /meus_tccs').setRequired(true).setMinValue(1))
+    .addStringOption(option => option.setName('tipo').setDescription('Tipo de anotação').setRequired(true)
+      .addChoices(
+        { name: 'Fichamento', value: 'fichamento' },
+        { name: 'Resumo', value: 'summary' },
+        { name: 'Conceito', value: 'concept' },
+        { name: 'Citação', value: 'quote' },
+        { name: 'Capítulo', value: 'chapter' },
+        { name: 'Anotação geral', value: 'general' }
+      ))
+    .addStringOption(option => option.setName('conteudo').setDescription('Conteúdo do fichamento ou anotação').setRequired(true).setMaxLength(4000))
+    .addIntegerOption(option => option.setName('fonte').setDescription('ID da fonte na bibliografia (opcional)').setRequired(false).setMinValue(1))
+    .addStringOption(option => option.setName('titulo').setDescription('Título da anotação (opcional)').setRequired(false).setMaxLength(100))
+    .addStringOption(option => option.setName('pagina').setDescription('Página consultada (opcional)').setRequired(false).setMaxLength(30)),
+
+  new SlashCommandBuilder()
+    .setName('meus_fichamentos')
+    .setDescription('Consultar os fichamentos salvos no projeto')
+    .addIntegerOption(option => option.setName('projeto').setDescription('Número do projeto em /meus_tccs').setRequired(true).setMinValue(1)),
+
+  new SlashCommandBuilder()
     .setName('estatisticas')
     .setDescription('Ver estatísticas de uso do bot de TCC'),
 
