@@ -62,6 +62,28 @@ test('recupera vínculo quando modelo omite seção e índice, se há apenas um 
   assert.equal(resultado[0].paragrafo, paragrafo);
 });
 
+test('recupera deslocamento de um índice quando há um único parágrafo vizinho com a mesma fonte', () => {
+  const paragrafo = 'A inteligência artificial generativa pode apoiar atividades de aprendizagem no ensino superior, desde que exista orientação pedagógica e avaliação crítica. [F1]';
+  const resultado = validarEvidenciasTextuais(
+    dadosBase({
+      introducao: [
+        'Contextualização sem citação que antecede o parágrafo citado.',
+        paragrafo
+      ],
+      evidencias: [{
+        secao: 'introducao',
+        indiceParagrafo: 0,
+        fonteId: 'F1',
+        trecho: 'pode apoiar atividades de aprendizagem no ensino superior'
+      }]
+    }),
+    [fonte]
+  );
+  assert.equal(resultado.length, 1);
+  assert.equal(resultado[0].fonteId, 'F1');
+  assert.equal(resultado[0].paragrafo, paragrafo);
+});
+
 test('rejeita associação ambígua quando a mesma fonte aparece em mais de um parágrafo', () => {
   const p1 = 'A inteligência artificial generativa pode apoiar atividades de aprendizagem no ensino superior, desde que exista orientação pedagógica e avaliação crítica. [F1]';
   const p2 = 'A inteligência artificial generativa também pode apoiar atividades de aprendizagem no ensino superior com orientação pedagógica e revisão dos resultados. [F1]';
