@@ -20,7 +20,13 @@ function safeError(error) {
 async function main() {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL não configurado.');
   if (!process.env.DISCORD_TOKEN && !process.env.TOKEN) throw new Error('DISCORD_TOKEN não configurado.');
-  if (!process.env.GEMINI_API_KEY && !process.env.GOOGLE_API_KEY) throw new Error('GEMINI_API_KEY não configurado.');
+  const possuiGemini = Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY);
+  const possuiOpenRouterGratuito =
+    String(process.env.AI_ALLOW_FREE_ROUTER || '').toLowerCase() === 'true' &&
+    Boolean(String(process.env.OPENROUTER_API_KEY || '').trim());
+  if (!possuiGemini && !possuiOpenRouterGratuito) {
+    throw new Error('Nenhum provedor de IA configurado: informe Gemini ou habilite OpenRouter Free com uma chave válida.');
+  }
 
   await queue.initGenerationQueue();
   const recuperadas = await queue.recoverStaleGenerations(20);
