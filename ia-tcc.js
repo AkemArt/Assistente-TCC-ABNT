@@ -457,7 +457,7 @@ function validarEvidenciasTextuais(dados, fontes) {
         .filter(indice => indice >= 0 && Array.isArray(lista) && indice < lista.length)
         .map(indice => ({ indice, paragrafo: lista[indice] }))
         .filter(item => typeof item.paragrafo === 'string' &&
-          (item.paragrafo.match(/\\[F\\d+\\]/g) || []).includes('[' + fonteId + ']'));
+          (item.paragrafo.match(/\[F\d+\]/g) || []).includes('[' + fonteId + ']'));
       if (candidatosAdjacentes.length === 1) {
         const item = candidatosAdjacentes[0];
         const chaveAdjacente = chaveParagrafoFonte(item.paragrafo, fonteId);
