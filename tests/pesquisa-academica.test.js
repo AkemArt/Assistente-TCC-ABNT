@@ -1,4 +1,5 @@
 const test = require('node:test');
+const { FREE_MODELS } = require('../ai-provider-manager');
 const assert = require('node:assert/strict');
 
 const {
@@ -23,6 +24,14 @@ const {
   erroPermiteFallbackModelo,
   gerarTextoTCC
 } = require('../ia-tcc');
+
+test('usa apenas modelos gratuitos de chat com saída textual no fallback OpenRouter', () => {
+  assert.ok(FREE_MODELS.length >= 3);
+  assert.ok(FREE_MODELS.every(model => model.endsWith(':free')));
+  assert.ok(FREE_MODELS.includes('nvidia/nemotron-3.5-lightning:free'));
+  assert.ok(FREE_MODELS.includes('google/gemma-4-26b-a4b-it:free'));
+  assert.ok(!FREE_MODELS.includes('baidu/ernie-5.5-flash-preview:free'));
+});
 
 test('reconstrói resumo a partir do índice invertido do OpenAlex', () => {
   const resumo = extrairResumo({
