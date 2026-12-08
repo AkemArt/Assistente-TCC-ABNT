@@ -52,13 +52,18 @@ const cooldown = new Map();
 const pendingTccProjects = new Map();
 
 function describeError(error) {
-  // Registra apenas metadados seguros; mensagens e URLs podem conter tokens.
+  // Preserva a causa técnica para diagnóstico, removendo credenciais e tokens.
+  const message = String(error?.message || 'Erro sem mensagem')
+    .replace(/Bearer\s+[A-Za-z0-9._~+\/-]+=*/gi, 'Bearer [redigido]')
+    .replace(/(api[_-]?key|token|authorization|password|secret)(\s*[=:]\s*)[^\s&,;]+/gi, '$1$2[redigido]')
+    .replace(/([?&](?:key|api_key|token|access_token)=)[^&\s]+/gi, '$1[redigido]')
+    .slice(0, 700);
   return {
     name: error?.name || 'Error',
     code: error?.code,
     status: error?.status,
     method: error?.method,
-    message: 'Detalhes sensíveis omitidos dos logs.'
+    message
   };
 }
 
@@ -524,9 +529,22 @@ async function processarProximaGeracaoDaFila() {
   if (filaTccEmExecucao || !client.isReady()) return;
   filaTccEmExecucao = true;
   let item = null;
+  let lockHeartbeat = null;
   try {
+    // Recupera tarefas cujo processo foi encerrado inesperadamente. O heartbeat
+    // abaixo mantém tarefas realmente ativas fora da janela de recuperação.
+    const recuperadas = await generationQueue.recoverStaleGenerations(20);
+    if (recuperadas) {
+      console.warn(`♻️ Fila: ${recuperadas} tarefa(s) interrompida(s) recuperada(s).`);
+    }
     item = await generationQueue.claimNextGeneration();
     if (!item) return;
+    lockHeartbeat = setInterval(() => {
+      generationQueue.touchGenerationLock(item.id).catch(error => {
+        console.error(`⚠️ [FILA #${item.id}] Falha ao renovar bloqueio da tarefa:`, describeError(error));
+      });
+    }, 60 * 1000);
+    if (typeof lockHeartbeat.unref === 'function') lockHeartbeat.unref();
 
     const project = {
       ...(item.project_data || {}),
@@ -587,13 +605,14 @@ async function processarProximaGeracaoDaFila() {
       }
     }
   } finally {
+    if (lockHeartbeat) clearInterval(lockHeartbeat);
     filaTccEmExecucao = false;
   }
 }
 
 async function iniciarWorkerFilaTcc() {
   await generationQueue.initGenerationQueue();
-  const recuperadas = await generationQueue.recoverStaleGenerations(15);
+  const recuperadas = await generationQueue.recoverStaleGenerations(20);
   if (recuperadas) console.log(`♻️ Fila: ${recuperadas} tarefa(s) recuperada(s) após interrupção.`);
   await processarProximaGeracaoDaFila();
   if (filaTccTimer) clearInterval(filaTccTimer);
