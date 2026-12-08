@@ -355,7 +355,7 @@ function chaveParagrafoFonte(paragrafo, fonteId) {
 
 function limitarTrechoLiteral(trecho, limitePalavras = 25) {
   const texto = String(trecho || '').trim();
-  const palavras = [...texto.matchAll(/[\\p{L}\\p{N}]+(?:[-'][\\p{L}\\p{N}]+)*/gu)];
+  const palavras = [...texto.matchAll(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu)];
   if (palavras.length <= limitePalavras) return texto;
   // Mantém uma passagem contínua e literal; a auditoria semântica posterior
   // ainda precisa confirmar que o excerto sustenta diretamente a afirmação.
@@ -488,7 +488,7 @@ function validarEvidenciasTextuais(dados, fontes) {
     const trechoLiteral = limitarTrechoLiteral(evidencia.trecho, 25);
     const trechoNormalizado = normalizarParaComparacao(trechoLiteral);
     const textoNormalizado = normalizarParaComparacao(textoBase);
-    const quantidadePalavrasTrecho = (trechoLiteral.match(/[\\p{L}\\p{N}]+(?:[-'][\\p{L}\\p{N}]+)*/gu) || []).length;
+    const quantidadePalavrasTrecho = (trechoLiteral.match(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu) || []).length;
     if (quantidadePalavrasTrecho < 3 || trechoNormalizado.length < 15) {
       throw new Error('O trecho literal é curto demais para identificar a evidência. Use uma passagem contínua de 3 a 25 palavras.');
     }
