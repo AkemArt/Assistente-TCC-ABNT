@@ -35,7 +35,7 @@ test('OpenRouter Free exige ativação explícita e chave', async () => {
 });
 
 test('provedor alternativo usa modelos de chat gratuitos explícitos', async () => {
-  assert.equal(FREE_MODEL, 'nvidia/nemotron-3.5-lightning:free');
+  assert.equal(FREE_MODEL, 'google/gemma-4-26b-a4b-it:free');
   assert.ok(FREE_MODELS.length >= 3);
   assert.ok(FREE_MODELS.every(model => model.endsWith(':free')));
   assert.ok(FREE_MODELS.includes('google/gemma-4-26b-a4b-it:free'));
