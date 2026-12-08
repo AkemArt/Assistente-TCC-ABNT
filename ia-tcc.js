@@ -405,6 +405,11 @@ function validarEvidenciasTextuais(dados, fontes) {
     if (!evidencia || typeof evidencia.fonteId !== 'string' || typeof evidencia.trecho !== 'string') {
       throw new Error('A estrutura de evidências retornada pela IA está incompleta.');
     }
+    const fonteMatch = evidencia.fonteId.match(/^F(\d+)$/i);
+    if (!fonteMatch) {
+      throw new Error('A evidência contém um identificador de fonte inválido.');
+    }
+    const fonteId = 'F' + Number(fonteMatch[1]);
     let correspondencia = null;
 
     // Preferência pelo vínculo estrutural (seção + índice), que evita depender
@@ -413,12 +418,11 @@ function validarEvidenciasTextuais(dados, fontes) {
       const secoesPermitidas = new Set(secoes);
       const lista = secoesPermitidas.has(evidencia.secao) ? dados[evidencia.secao] : null;
       const paragrafoIndexado = Array.isArray(lista) ? lista[evidencia.indiceParagrafo] : null;
-      const marcadorEsperado = '[F' + Number(evidencia.fonteId.replace(/^F/i, '')) + ']';
+      const marcadorEsperado = '[' + fonteId + ']';
       if (typeof paragrafoIndexado === 'string' &&
-          Number.isInteger(evidencia.indiceParagrafo) &&
           evidencia.indiceParagrafo >= 0 &&
           paragrafoIndexado.match(/\[F\d+\]/g)?.includes(marcadorEsperado)) {
-        const chaveIndexada = chaveParagrafoFonte(paragrafoIndexado, evidencia.fonteId);
+        const chaveIndexada = chaveParagrafoFonte(paragrafoIndexado, fonteId);
         if (paragrafosComCitacao.has(chaveIndexada)) {
           correspondencia = { chave: chaveIndexada, registro: paragrafosComCitacao.get(chaveIndexada) };
         }
@@ -428,16 +432,16 @@ function validarEvidenciasTextuais(dados, fontes) {
     // Compatibilidade com respostas antigas: só aceita cópia exata ou
     // correspondência textual única e muito próxima.
     if (!correspondencia && typeof evidencia.paragrafo === 'string') {
-      correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, evidencia.fonteId, paragrafosComCitacao);
+      correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, fonteId, paragrafosComCitacao);
     }
     if (!correspondencia) {
       throw new Error('A evidência não pôde ser vinculada com segurança a um parágrafo citado. A fonte e o trecho literal não foram alterados.');
     }
     const chave = correspondencia.chave;
-    const fonte = fontes.find(item => item.idFonte === evidencia.fonteId);
+    const fonte = fontes.find(item => item.idFonte === fonteId);
     const textoBase = fonte && (fonte.textoCompleto || fonte.resumo);
     if (!fonte || !textoBase) {
-      throw new Error('A fonte ' + evidencia.fonteId + ' não possui texto completo nem resumo verificável. Ela não pode sustentar afirmações.');
+      throw new Error('A fonte ' + fonteId + ' não possui texto completo nem resumo verificável. Ela não pode sustentar afirmações.');
     }
     const trechoNormalizado = normalizarParaComparacao(evidencia.trecho);
     const textoNormalizado = normalizarParaComparacao(textoBase);
@@ -449,7 +453,7 @@ function validarEvidenciasTextuais(dados, fontes) {
       throw new Error('O trecho literal é curto demais para identificar a evidência. Use uma passagem contínua de 3 a 25 palavras.');
     }
     if (!textoNormalizado.includes(trechoNormalizado)) {
-      throw new Error('O trecho atribuído à fonte ' + evidencia.fonteId + ' não foi localizado no texto recuperado. A afirmação foi bloqueada.');
+      throw new Error('O trecho atribuído à fonte ' + fonteId + ' não foi localizado no texto recuperado. A afirmação foi bloqueada.');
     }
     if (evidenciasValidadas.has(chave)) {
       throw new Error('Há evidências duplicadas para a mesma afirmação e fonte.');
@@ -461,7 +465,7 @@ function validarEvidenciasTextuais(dados, fontes) {
       : Math.min(textoBase.length, 18000);
     evidenciasValidadas.set(chave, {
       paragrafo: paragrafosComCitacao.get(chave).paragrafo,
-      fonteId: evidencia.fonteId,
+      fonteId,
       trecho: evidencia.trecho,
       textoFonte: textoBase.slice(inicioContexto, fimContexto),
       statusTextoCompleto: fonte.statusTextoCompleto || 'Somente resumo disponível',
@@ -556,10 +560,24 @@ function validarSecoes(dados) {
   return obrigatorias.every(chave => {
     if (!Array.isArray(dados[chave]) || !dados[chave].length) return false;
     if (chave === 'evidencias') {
-      return dados[chave].every(item =>
-        item && typeof item.paragrafo === 'string' &&
-        typeof item.fonteId === 'string' && typeof item.trecho === 'string'
-      );
+      const secoesPermitidas = new Set([
+        'introducao', 'problemaPesquisa', 'objetivos',
+        'fundamentacaoTeorica', 'metodologia', 'discussao', 'conclusao'
+      ]);
+      return dados[chave].every(item => {
+        if (!item || typeof item.fonteId !== 'string' || typeof item.trecho !== 'string') {
+          return false;
+        }
+        const vinculoEstrutural =
+          typeof item.secao === 'string' &&
+          secoesPermitidas.has(item.secao) &&
+          Number.isInteger(item.indiceParagrafo) &&
+          item.indiceParagrafo >= 0;
+        const vinculoLegado =
+          typeof item.paragrafo === 'string' &&
+          item.paragrafo.trim().length >= 20;
+        return vinculoEstrutural || vinculoLegado;
+      });
     }
     return dados[chave].every(paragrafo =>
       typeof paragrafo === 'string' && paragrafo.trim().length >= 20
