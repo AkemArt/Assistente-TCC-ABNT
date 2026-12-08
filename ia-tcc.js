@@ -936,8 +936,44 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
         throw new Error('A revisão científica retornou uma estrutura incompleta. Nenhum documento foi liberado.');
       }
     } catch (error) {
+      const mensagemErro = String(error && error.message || error);
+      const falhaDeIndiceEvidencia =
+        /não pôde ser vinculada com segurança|Uma afirmação citada não possui trecho literal de apoio correspondente/i.test(mensagemErro);
+
+      if (falhaDeIndiceEvidencia && tentativa < maxTentativasCorrecaoEvidencia) {
+        await onProgress(76, 'Ajustando a correspondência entre citações e índices dos parágrafos, sem alterar fontes ou trechos literais...');
+        const promptCorrecaoEstrutural = [
+          prompt,
+          '',
+          'CORREÇÃO ESTRUTURAL OBRIGATÓRIA DAS EVIDÊNCIAS:',
+          'A versão anterior não vinculou corretamente todas as evidências aos parágrafos. Preserve integralmente o texto dos parágrafos e os marcadores [F#], a menos que um parágrafo não possa ser sustentado pela fonte indicada.',
+          'Recrie SOMENTE o array evidencias com um objeto para cada ocorrência de marcador [F#] em cada parágrafo citado.',
+          'Para cada objeto, use a chave secao exatamente como no JSON e indiceParagrafo como a posição ZERO-BASED do parágrafo dentro do array daquela seção. Conte os elementos do array desde zero; não conte títulos nem parágrafos de outras seções.',
+          'O campo fonteId deve corresponder exatamente ao marcador [F#] daquele parágrafo. O campo trecho deve ser copiado literalmente da fonte indicada, com 3 a 25 palavras.',
+          'Não invente índices, não use índices globais, não copie índice de outra seção e não associe um trecho a uma afirmação diferente.',
+          'Se não houver trecho que sustente diretamente o parágrafo, remova o marcador e transforme a afirmação em limitação ou questão em aberto.',
+          'JSON ANTERIOR PARA CORREÇÃO:',
+          JSON.stringify(parsed),
+          'FONTES E TRECHOS DISPONÍVEIS:',
+          fontesText
+        ].join('\\n');
+        const respostaEstrutural = await gerarConteudoGeminiComRetry(ai, {
+          contents: promptCorrecaoEstrutural,
+          config: {
+            responseMimeType: 'application/json',
+            temperature: 0,
+            maxOutputTokens: 32768
+          }
+        }, 'correção estrutural dos vínculos de evidência');
+        parsed = JSON.parse(limparJson(respostaEstrutural && respostaEstrutural.text));
+        if (!validarSecoes(parsed)) {
+          throw new Error('A correção dos vínculos de evidência retornou estrutura incompleta. Nenhum documento será liberado.');
+        }
+        continue;
+      }
+
       if (tentativa === maxTentativasCorrecaoEvidencia) throw error;
-      if (/não foi localizado|sem correspondência exata|não possui texto completo|evidência duplicada|estrutura de evidências/i.test(String(error && error.message || error))) {
+      if (/não foi localizado|sem correspondência exata|não possui texto completo|evidência duplicada|estrutura de evidências/i.test(mensagemErro)) {
         throw error;
       }
       throw error;
