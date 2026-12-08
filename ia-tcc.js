@@ -434,17 +434,21 @@ function validarEvidenciasTextuais(dados, fontes) {
       }
     }
 
-    // Se a resposta trouxe uma seção e um índice explícitos, mas o índice
-    // não aponta para um parágrafo dessa seção com o marcador esperado, rejeite.
-    // Isso preserva a garantia estrutural e impede vincular evidência ao acaso.
+    // Se o índice estrutural vier incorreto, só tente recuperar quando o
+    // modelo também devolver o texto do parágrafo. A recuperação é exata ou
+    // muito próxima, única e restrita à mesma fonte; nunca associa por fonte
+    // isoladamente quando há mais de um candidato.
     const possuiIndiceEstrutural = typeof evidencia.secao === 'string' &&
       secoes.includes(evidencia.secao) &&
       Number.isInteger(evidencia.indiceParagrafo);
+    if (!correspondencia && possuiIndiceEstrutural && typeof evidencia.paragrafo === 'string') {
+      correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, fonteId, paragrafosComCitacao);
+    }
     if (!correspondencia && possuiIndiceEstrutural) {
       throw new Error('A evidência não pôde ser vinculada com segurança a um parágrafo citado. A fonte e o trecho literal não foram alterados.');
     }
 
-    // Compatibilidade com modelos que omitem os dois campos estruturais:
+    // Compatibilidade com modelos que omitem os campos estruturais:
     // só recupera automaticamente se existir exatamente um parágrafo ainda
     // não vinculado para a mesma fonte em todo o documento. Nunca troca a fonte.
     if (!correspondencia && !possuiIndiceEstrutural) {
@@ -859,9 +863,9 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
     ' "conclusao": ["parágrafos coerentes com o objetivo, as fontes e as limitações, sem inventar resultados"],',
     ' "limitacoes": ["limitações concretas das fontes recuperadas"],',
     ' "verificacoes": ["itens que o estudante deve conferir nos textos originais"],',
-    ' "evidencias": [{"secao":"introducao|fundamentacaoTeorica|discussao|conclusao|metodologia|problemaPesquisa|objetivos","indiceParagrafo":0,"fonteId":"F1","trecho":"copie literalmente um trecho contínuo de 3 a 25 palavras do texto integral disponibilizado ou, se indisponível, do resumo da fonte, sem alterar palavras"}]',
+    ' "evidencias": [{"secao":"introducao|fundamentacaoTeorica|discussao|conclusao|metodologia|problemaPesquisa|objetivos","indiceParagrafo":0,"fonteId":"F1","paragrafo":"copie exatamente o parágrafo citado, preservando o texto e removendo apenas o marcador [F#] se necessário","trecho":"copie literalmente um trecho contínuo de 3 a 25 palavras do texto integral disponibilizado ou, se indisponível, do resumo da fonte, sem alterar palavras"}]',
     '}',
-    '12A. Para CADA parágrafo que contenha [F#], inclua um objeto em evidencias para CADA fonte citada nele. Informe secao com o nome exato da chave JSON, indiceParagrafo começando em zero dentro dessa seção, fonteId exatamente como aparece no marcador e trecho literal contínuo de 3 a 25 palavras. Não copie nem reescreva o parágrafo: o vínculo será feito pelo índice estrutural.',
+    '12A. Para CADA parágrafo que contenha [F#], inclua um objeto em evidencias para CADA fonte citada nele. Informe secao com o nome exato da chave JSON, indiceParagrafo começando em zero dentro dessa seção, fonteId exatamente como aparece no marcador, paragrafo com a cópia EXATA do parágrafo correspondente (sem alterar o texto; pode remover somente o marcador [F#]) e trecho literal contínuo de 3 a 25 palavras. O índice é o vínculo principal; o campo paragrafo permite conferir com segurança e recuperar apenas erros de índice.',
     '12B. O trecho literal precisa apoiar diretamente a afirmação do parágrafo. Não escolha uma frase apenas por conter palavras parecidas. Se não houver trecho que sustente a afirmação, reescreva-a como limitação/pergunta em aberto, sem citação afirmativa.',
     '12C. Não use uma fonte para sustentar afirmação sobre população, método, efeito, resultado ou contexto diferente daquele descrito no texto recuperado.',
     '12D. Dê preferência ao texto integral extraído de PDF aberto. Quando só houver resumo, limite a afirmação ao que o resumo efetivamente informa e nunca sugira que o artigo completo foi lido.'
@@ -983,7 +987,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
           'CORREÇÃO ESTRUTURAL OBRIGATÓRIA DAS EVIDÊNCIAS:',
           'A versão anterior não vinculou corretamente todas as evidências aos parágrafos. Preserve integralmente o texto dos parágrafos e os marcadores [F#], a menos que um parágrafo não possa ser sustentado pela fonte indicada.',
           'Recrie SOMENTE o array evidencias com exatamente um objeto por combinação única de seção + índice do parágrafo + fonte. Não repita o mesmo objeto nem duplique a mesma afirmação e fonte.',
-          'Para cada objeto, use a chave secao exatamente como no JSON e indiceParagrafo como a posição ZERO-BASED do parágrafo dentro do array daquela seção. Conte os elementos do array desde zero; não conte títulos nem parágrafos de outras seções.',
+          'Para cada objeto, use a chave secao exatamente como no JSON e indiceParagrafo como a posição ZERO-BASED do parágrafo dentro do array daquela seção. Conte os elementos do array desde zero; não conte títulos nem parágrafos de outras seções. Inclua também paragrafo com a cópia exata do parágrafo citado, sem alterar palavras e podendo remover apenas o marcador [F#].',
           'O campo fonteId deve corresponder exatamente ao marcador [F#] daquele parágrafo. O campo trecho deve ser copiado literalmente da fonte indicada, sem alterar palavras, e conter no mínimo 3 e no máximo 25 palavras. Conte as palavras antes de responder.',
           'Se o trecho original tiver mais de 25 palavras, selecione uma frase contínua menor, de 3 a 25 palavras, que apareça exatamente no texto da mesma fonte e sustente a afirmação. Nunca invente, parafraseie ou misture trechos.',
           'Não invente índices, não use índices globais, não copie índice de outra seção e não associe um trecho a uma afirmação diferente.',
