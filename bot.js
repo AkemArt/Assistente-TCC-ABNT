@@ -785,11 +785,18 @@ client.on(Events.InteractionCreate, async interaction => {
           mensagem =
             '⏱️ **A geração do TCC demorou mais que o limite permitido.**\\n\\n' +
             'Não foi possível confirmar a conclusão dos arquivos. Aguarde um pouco e verifique se recebeu uma mensagem do bot antes de iniciar outro pedido, para evitar duplicidade.';
+        } else if (/evidência|evidencias|afirmação|afirmações|sustentação|sustentacao|fonte literal|parágrafo citado/i.test(erroTexto)) {
+          mensagem =
+            '📚 **A revisão das evidências acadêmicas precisa de ajustes.**\\n\\n' +
+            'A pesquisa ou a redação encontrou uma citação que não conseguiu vincular com segurança ao texto recuperado. ' +
+            'Por isso, os documentos não foram liberados e esta falha não significa que a fila do banco tenha falhado. ' +
+            'Nenhuma fonte foi inventada nem a validação científica foi desativada. ' +
+            'A equipe técnica está revisando a correspondência entre parágrafos, trechos e artigos.';
         } else {
           mensagem =
             '❌ **Não consegui concluir a geração do seu TCC.**\\n\\n' +
             'Nenhum documento será apresentado como concluído sem ter sido gerado. ' +
-            'Seu cadastro inicial pode estar salvo, mas não consegui confirmar a inclusão na fila. ' +
+            'O projeto inicial pode estar salvo, mas esta falha não confirma que ele entrou na fila de retomada. ' +
             'Tente novamente mais tarde e, se o erro continuar, informe à administração o horário desta tentativa.';
         }
         await interaction.editReply({ content: mensagem, embeds: [], files: [] }).catch(() => {});
