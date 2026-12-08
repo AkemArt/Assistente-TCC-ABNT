@@ -353,6 +353,16 @@ function chaveParagrafoFonte(paragrafo, fonteId) {
   return normalizarParagrafoEvidencia(paragrafo) + '::' + fonteId;
 }
 
+function limitarTrechoLiteral(trecho, limitePalavras = 25) {
+  const texto = String(trecho || '').trim();
+  const palavras = [...texto.matchAll(/[\\p{L}\\p{N}]+(?:[-'][\\p{L}\\p{N}]+)*/gu)];
+  if (palavras.length <= limitePalavras) return texto;
+  // Mantém uma passagem contínua e literal; a auditoria semântica posterior
+  // ainda precisa confirmar que o excerto sustenta diretamente a afirmação.
+  const fim = palavras[limitePalavras - 1].index + palavras[limitePalavras - 1][0].length;
+  return texto.slice(0, fim).trim();
+}
+
 function resolverParagrafoEvidencia(paragrafoInformado, fonteId, paragrafosComCitacao) {
   const chaveExata = chaveParagrafoFonte(paragrafoInformado, fonteId);
   if (paragrafosComCitacao.has(chaveExata)) return { chave: chaveExata, registro: paragrafosComCitacao.get(chaveExata) };
@@ -479,12 +489,10 @@ function validarEvidenciasTextuais(dados, fontes) {
     if (!fonte || !textoBase) {
       throw new Error('A fonte ' + fonteId + ' não possui texto completo nem resumo verificável. Ela não pode sustentar afirmações.');
     }
-    const trechoNormalizado = normalizarParaComparacao(evidencia.trecho);
+    const trechoLiteral = limitarTrechoLiteral(evidencia.trecho, 25);
+    const trechoNormalizado = normalizarParaComparacao(trechoLiteral);
     const textoNormalizado = normalizarParaComparacao(textoBase);
-    const quantidadePalavrasTrecho = (String(evidencia.trecho).trim().match(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu) || []).length;
-    if (quantidadePalavrasTrecho > 25) {
-      throw new Error('O trecho literal da fonte excede o limite de 25 palavras. Solicite um excerto mais curto e mantenha o link do artigo para conferência.');
-    }
+    const quantidadePalavrasTrecho = (trechoLiteral.match(/[\\p{L}\\p{N}]+(?:[-'][\\p{L}\\p{N}]+)*/gu) || []).length;
     if (quantidadePalavrasTrecho < 3 || trechoNormalizado.length < 15) {
       throw new Error('O trecho literal é curto demais para identificar a evidência. Use uma passagem contínua de 3 a 25 palavras.');
     }
@@ -500,15 +508,15 @@ function validarEvidenciasTextuais(dados, fontes) {
       if (trechoAnterior === trechoNormalizado) continue;
       throw new Error('Há evidências duplicadas e divergentes para a mesma afirmação e fonte.');
     }
-    const indiceTrecho = textoBase.toLowerCase().indexOf(evidencia.trecho.toLowerCase());
+    const indiceTrecho = textoBase.toLowerCase().indexOf(trechoLiteral.toLowerCase());
     const inicioContexto = indiceTrecho >= 0 ? Math.max(0, indiceTrecho - 3500) : 0;
     const fimContexto = indiceTrecho >= 0
-      ? Math.min(textoBase.length, indiceTrecho + evidencia.trecho.length + 4500)
+      ? Math.min(textoBase.length, indiceTrecho + trechoLiteral.length + 4500)
       : Math.min(textoBase.length, 18000);
     evidenciasValidadas.set(chave, {
       paragrafo: paragrafosComCitacao.get(chave).paragrafo,
       fonteId,
-      trecho: evidencia.trecho,
+      trecho: trechoLiteral,
       textoFonte: textoBase.slice(inicioContexto, fimContexto),
       statusTextoCompleto: fonte.statusTextoCompleto || 'Somente resumo disponível',
       titulo: fonte.titulo
