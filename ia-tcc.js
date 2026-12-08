@@ -434,18 +434,22 @@ function validarEvidenciasTextuais(dados, fontes) {
       }
     }
 
-    // Alguns modelos preservam a fonte e o trecho literal, mas retornam
-    // índice de parágrafo incorreto ou omitem o campo paragrafo. Nesse caso,
-    // aceitamos somente um único parágrafo ainda não vinculado para a mesma
-    // fonte e, quando informado, dentro da mesma seção. Nunca trocamos a fonte.
-    if (!correspondencia) {
-      const secaoInformada = typeof evidencia.secao === 'string' && secoes.includes(evidencia.secao)
-        ? evidencia.secao
-        : null;
+    // Se a resposta trouxe uma seção e um índice explícitos, mas o índice
+    // não aponta para um parágrafo dessa seção com o marcador esperado, rejeite.
+    // Isso preserva a garantia estrutural e impede vincular evidência ao acaso.
+    const possuiIndiceEstrutural = typeof evidencia.secao === 'string' &&
+      secoes.includes(evidencia.secao) &&
+      Number.isInteger(evidencia.indiceParagrafo);
+    if (!correspondencia && possuiIndiceEstrutural) {
+      throw new Error('A evidência não pôde ser vinculada com segurança a um parágrafo citado. A fonte e o trecho literal não foram alterados.');
+    }
+
+    // Compatibilidade com modelos que omitem os dois campos estruturais:
+    // só recupera automaticamente se existir exatamente um parágrafo ainda
+    // não vinculado para a mesma fonte em todo o documento. Nunca troca a fonte.
+    if (!correspondencia && !possuiIndiceEstrutural) {
       const candidatosEstruturais = [...paragrafosComCitacao.entries()].filter(([chave, registro]) =>
-        registro.fonteId === fonteId &&
-        !evidenciasValidadas.has(chave) &&
-        (!secaoInformada || registro.secao === secaoInformada)
+        registro.fonteId === fonteId && !evidenciasValidadas.has(chave)
       );
       if (candidatosEstruturais.length === 1) {
         const [chave, registro] = candidatosEstruturais[0];
