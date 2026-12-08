@@ -454,10 +454,6 @@ function validarEvidenciasTextuais(dados, fontes) {
     if (!correspondencia && possuiIndiceEstrutural && typeof evidencia.paragrafo === 'string') {
       correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, fonteId, paragrafosComCitacao);
     }
-    if (!correspondencia && possuiIndiceEstrutural) {
-      throw new Error('A evidência não pôde ser vinculada com segurança a um parágrafo citado. A fonte e o trecho literal não foram alterados.');
-    }
-
     // Compatibilidade com modelos que omitem os campos estruturais:
     // só recupera automaticamente se existir exatamente um parágrafo ainda
     // não vinculado para a mesma fonte em todo o documento. Nunca troca a fonte.
