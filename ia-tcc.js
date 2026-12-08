@@ -573,9 +573,7 @@ function validarSecoes(dados) {
           secoesPermitidas.has(item.secao) &&
           Number.isInteger(item.indiceParagrafo) &&
           item.indiceParagrafo >= 0;
-        const vinculoLegado =
-          typeof item.paragrafo === 'string' &&
-          item.paragrafo.trim().length >= 20;
+        const vinculoLegado = typeof item.paragrafo === 'string';
         return vinculoEstrutural || vinculoLegado;
       });
     }
