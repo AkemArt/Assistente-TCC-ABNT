@@ -3,9 +3,14 @@
 // que retornam reasoning ou saída estruturada sem message.content utilizável para redação.
 // A lista contém somente modelos de chat com saída textual e preço $0 verificado.
 // A disponibilidade e os limites continuam sujeitos ao OpenRouter e aos provedores.
+// Modelos de chat com saída textual listados como gratuitos pelo OpenRouter.
+// A disponibilidade varia por provedor; erros 429/404 são tratados como falha
+// daquele modelo e o fallback tenta o próximo sem recorrer a modelos pagos.
 const FREE_MODELS = [
-  'google/gemma-4-31b-it:free',
-  'baidu/ernie-5.5-flash-preview:free'
+  'nvidia/nemotron-3.5-lightning:free',
+  'google/gemma-4-26b-a4b-it:free',
+  'liquid/lfm-3-1.7b:free',
+  'recursive/flint-v1.1:free'
 ];
 const FREE_MODEL = FREE_MODELS[0];
 const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
