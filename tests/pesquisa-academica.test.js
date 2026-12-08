@@ -755,3 +755,64 @@ test('interrompe a geração quando a pesquisa não encontra fontes reais', asyn
     else process.env.GOOGLE_API_KEY = chaveGoogleOriginal;
   }
 });
+
+
+test('aceita vínculo estrutural de evidência por seção e índice sem exigir cópia do parágrafo', () => {
+  const fonte = {
+    idFonte: 'F1',
+    titulo: 'Estudo sobre aprendizagem',
+    resumo: 'This study examines machine learning in education and reports improved student outcomes in the observed sample.',
+    statusTextoCompleto: 'Somente resumo disponível'
+  };
+  const dados = {
+    introducao: ['O estudo relata melhora nos resultados observados na amostra [F1].'],
+    problemaPesquisa: ['Pergunta de pesquisa proposta a partir do tema e objetivo informado.'],
+    objetivos: ['Objetivo geral suficientemente delimitado para o estudo.'],
+    fundamentacaoTeorica: ['A pesquisa examina aprendizagem por máquina no contexto educacional [F1].'],
+    metodologia: ['Propõe-se uma análise bibliográfica compatível com o objetivo informado.'],
+    discussao: ['Os resultados descritos devem ser interpretados nos limites da amostra observada [F1].'],
+    conclusao: ['A evidência disponível permite uma conclusão restrita aos resultados observados [F1].'],
+    limitacoes: ['O resumo não permite verificar todos os detalhes metodológicos do artigo.'],
+    verificacoes: ['O estudante deve consultar o texto integral antes da versão final.'],
+    evidencias: [
+      { secao: 'introducao', indiceParagrafo: 0, fonteId: 'F1', trecho: 'reports improved student outcomes' },
+      { secao: 'fundamentacaoTeorica', indiceParagrafo: 0, fonteId: 'F1', trecho: 'examines machine learning in education' },
+      { secao: 'discussao', indiceParagrafo: 0, fonteId: 'F1', trecho: 'in the observed sample' },
+      { secao: 'conclusao', indiceParagrafo: 0, fonteId: 'F1', trecho: 'reports improved student outcomes' }
+    ]
+  };
+  assert.equal(validarSecoes(dados), true);
+  assert.deepEqual(validarVinculoDeEvidencias(dados, [fonte]), new Set(['F1']));
+  const evidencias = validarEvidenciasTextuais(dados, [fonte]);
+  assert.equal(evidencias.length, 4);
+  assert.ok(evidencias.every(item => item.fonteId === 'F1'));
+});
+
+test('rejeita vínculo estrutural de evidência quando o índice não aponta para parágrafo com a fonte', () => {
+  const fonte = {
+    idFonte: 'F1',
+    titulo: 'Estudo',
+    resumo: 'The study reports improved student outcomes in the observed sample.'
+  };
+  const dados = {
+    introducao: ['Parágrafo citado com marcador válido [F1].'],
+    problemaPesquisa: ['Pergunta de pesquisa suficientemente delimitada.'],
+    objetivos: ['Objetivo geral suficientemente delimitado.'],
+    fundamentacaoTeorica: ['Fundamentação teórica suficientemente detalhada [F1].'],
+    metodologia: ['Metodologia proposta suficientemente detalhada.'],
+    discussao: ['Discussão suficientemente detalhada [F1].'],
+    conclusao: ['Conclusão suficientemente detalhada [F1].'],
+    limitacoes: ['Limitações suficientemente descritas.'],
+    verificacoes: ['Verificações suficientemente descritas.'],
+    evidencias: [{
+      secao: 'introducao',
+      indiceParagrafo: 5,
+      fonteId: 'F1',
+      trecho: 'reports improved student outcomes'
+    }]
+  };
+  assert.throws(
+    () => validarEvidenciasTextuais(dados, [fonte]),
+    /não pôde ser vinculada com segurança/
+  );
+});
