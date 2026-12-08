@@ -9,8 +9,8 @@
 const FREE_MODELS = [
   'nvidia/nemotron-3.5-lightning:free',
   'google/gemma-4-26b-a4b-it:free',
-  'meta/muse-ember-1.1:free',
-  'liquid/lfm-3-1.7b:free'
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'nvidia/nemotron-3.5-super-vl:free'
 ];
 const FREE_MODEL = FREE_MODELS[0];
 const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
