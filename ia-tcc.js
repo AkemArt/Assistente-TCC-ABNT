@@ -996,7 +996,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
           JSON.stringify(parsed),
           'FONTES E TRECHOS DISPONÍVEIS:',
           fontesText
-        ].join('\\n');
+        ].join('\n');
         const respostaEstrutural = await gerarConteudoGeminiComRetry(ai, {
           contents: promptCorrecaoEstrutural,
           config: {
