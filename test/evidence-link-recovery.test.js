@@ -24,23 +24,24 @@ function dadosBase({ introducao, evidencias }) {
   };
 }
 
-test('rejeita índice estrutural incorreto para não vincular evidência ao parágrafo errado', () => {
+test('recupera índice estrutural incorreto quando há um único parágrafo para a mesma fonte', () => {
   const paragrafo = 'A inteligência artificial generativa pode apoiar atividades de aprendizagem no ensino superior, desde que exista orientação pedagógica e avaliação crítica. [F1]';
-  assert.throws(
-    () => validarEvidenciasTextuais(
-      dadosBase({
-        introducao: [paragrafo],
-        evidencias: [{
-          secao: 'introducao',
-          indiceParagrafo: 7,
-          fonteId: 'F1',
-          trecho: 'pode apoiar atividades de aprendizagem no ensino superior'
-        }]
-      }),
-      [fonte]
-    ),
-    /não pôde ser vinculada com segurança/
+  const resultado = validarEvidenciasTextuais(
+    dadosBase({
+      introducao: [paragrafo],
+      evidencias: [{
+        secao: 'introducao',
+        indiceParagrafo: 7,
+        fonteId: 'F1',
+        trecho: 'pode apoiar atividades de aprendizagem no ensino superior'
+      }]
+    }),
+    [fonte]
   );
+
+  assert.equal(resultado.length, 1);
+  assert.equal(resultado[0].fonteId, 'F1');
+  assert.equal(resultado[0].paragrafo, paragrafo);
 });
 
 test('recupera vínculo quando modelo omite seção e índice, se há apenas um candidato para a fonte', () => {
