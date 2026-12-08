@@ -484,7 +484,13 @@ function validarEvidenciasTextuais(dados, fontes) {
       throw new Error('O trecho atribuído à fonte ' + fonteId + ' não foi localizado no texto recuperado. A afirmação foi bloqueada.');
     }
     if (evidenciasValidadas.has(chave)) {
-      throw new Error('Há evidências duplicadas para a mesma afirmação e fonte.');
+      const evidenciaAnterior = evidenciasValidadas.get(chave);
+      const trechoAnterior = normalizarParaComparacao(evidenciaAnterior.trecho);
+      // Alguns modelos repetem o mesmo objeto de evidência no JSON. Uma
+      // repetição idêntica não cria uma segunda afirmação nem muda a fonte;
+      // descarte-a. Se o excerto divergir, mantenha a falha conservadora.
+      if (trechoAnterior === trechoNormalizado) continue;
+      throw new Error('Há evidências duplicadas e divergentes para a mesma afirmação e fonte.');
     }
     const indiceTrecho = textoBase.toLowerCase().indexOf(evidencia.trecho.toLowerCase());
     const inicioContexto = indiceTrecho >= 0 ? Math.max(0, indiceTrecho - 3500) : 0;
