@@ -390,12 +390,17 @@ function validarEvidenciasTextuais(dados, fontes) {
     'fundamentacaoTeorica', 'metodologia', 'discussao', 'conclusao'
   ];
   for (const secao of secoes) {
-    for (const paragrafo of (dados[secao] || [])) {
+    for (const [indiceParagrafo, paragrafo] of (dados[secao] || []).entries()) {
       const marcadores = String(paragrafo).match(/\[F\d+\]/g) || [];
       for (const marcador of marcadores) {
         const fonteId = 'F' + Number(marcador.match(/\d+/)[0]);
         const chave = chaveParagrafoFonte(paragrafo, fonteId);
-        paragrafosComCitacao.set(chave, { paragrafo: String(paragrafo), fonteId });
+        paragrafosComCitacao.set(chave, {
+          paragrafo: String(paragrafo),
+          fonteId,
+          secao,
+          indiceParagrafo
+        });
       }
     }
   }
@@ -426,6 +431,25 @@ function validarEvidenciasTextuais(dados, fontes) {
         if (paragrafosComCitacao.has(chaveIndexada)) {
           correspondencia = { chave: chaveIndexada, registro: paragrafosComCitacao.get(chaveIndexada) };
         }
+      }
+    }
+
+    // Alguns modelos preservam a fonte e o trecho literal, mas retornam
+    // índice de parágrafo incorreto ou omitem o campo paragrafo. Nesse caso,
+    // aceitamos somente um único parágrafo ainda não vinculado para a mesma
+    // fonte e, quando informado, dentro da mesma seção. Nunca trocamos a fonte.
+    if (!correspondencia) {
+      const secaoInformada = typeof evidencia.secao === 'string' && secoes.includes(evidencia.secao)
+        ? evidencia.secao
+        : null;
+      const candidatosEstruturais = [...paragrafosComCitacao.entries()].filter(([chave, registro]) =>
+        registro.fonteId === fonteId &&
+        !evidenciasValidadas.has(chave) &&
+        (!secaoInformada || registro.secao === secaoInformada)
+      );
+      if (candidatosEstruturais.length === 1) {
+        const [chave, registro] = candidatosEstruturais[0];
+        correspondencia = { chave, registro };
       }
     }
 
