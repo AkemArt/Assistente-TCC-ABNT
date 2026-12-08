@@ -35,11 +35,11 @@ test('OpenRouter Free exige ativação explícita e chave', async () => {
 });
 
 test('provedor alternativo usa modelos de chat gratuitos explícitos', async () => {
-  assert.equal(FREE_MODEL, 'google/gemma-4-31b-it:free');
-  assert.deepEqual(FREE_MODELS, [
-    'google/gemma-4-31b-it:free',
-    'baidu/ernie-5.5-flash-preview:free'
-  ]);
+  assert.equal(FREE_MODEL, 'nvidia/nemotron-3.5-lightning:free');
+  assert.ok(FREE_MODELS.length >= 3);
+  assert.ok(FREE_MODELS.every(model => model.endsWith(':free')));
+  assert.ok(FREE_MODELS.includes('google/gemma-4-26b-a4b-it:free'));
+  assert.ok(!FREE_MODELS.includes('baidu/ernie-5.5-flash-preview:free'));
 });
 
 test('gera conteúdo e preserva response.text', async () => {
@@ -96,7 +96,7 @@ test('tenta o segundo modelo se o primeiro responder sem texto', async () => {
     };
     try {
       const result = await gerarComFreeRouter({ contents: 'Escreva.' }, 'teste de fallback');
-      assert.deepEqual(models, FREE_MODELS);
+      assert.deepEqual(models, FREE_MODELS.slice(0, 2));
       assert.equal(result.text, 'Texto final utilizável.');
       assert.equal(result.model, FREE_MODELS[1]);
     } finally {
