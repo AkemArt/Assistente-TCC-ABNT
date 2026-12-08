@@ -878,7 +878,36 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
 
   let parsed = JSON.parse(limparJson(response && response.text));
   if (!validarSecoes(parsed)) {
-    throw new Error('A IA retornou uma estrutura incompleta. Tente novamente; nenhum texto genérico será usado como substituto.');
+    await onProgress(64, 'Ajustando o formato da resposta acadêmica para garantir todas as seções e evidências obrigatórias...');
+    const promptReparacaoEstrutural = [
+      prompt,
+      '',
+      'CORREÇÃO OBRIGATÓRIA DO JSON INCOMPLETO:',
+      'A resposta anterior contém conteúdo útil, mas não atende ao esquema obrigatório. Reentregue um único JSON válido com EXATAMENTE estas dez chaves: introducao, problemaPesquisa, objetivos, fundamentacaoTeorica, metodologia, discussao, conclusao, limitacoes, verificacoes e evidencias.',
+      'Cada chave de seção deve conter um array não vazio de strings substantivas. Nenhuma seção pode faltar ou ficar vazia. Cada parágrafo textual deve ter pelo menos 20 caracteres.',
+      'A chave evidencias deve ser um array não vazio. Para cada marcador [F#] em cada parágrafo citado, inclua fonteId, secao com o nome exato da chave e indiceParagrafo ZERO-BASED dentro do array da seção, além de trecho literal de 3 a 25 palavras copiado da fonte correspondente.',
+      'Não inclua chaves extras, comentários, markdown, blocos de código ou texto antes/depois do JSON. Não invente fontes, trechos, resultados ou dados ausentes. Se uma afirmação não puder ser sustentada, transforme-a em limitação e remova seu marcador.',
+      'RESPOSTA ANTERIOR A SER REPARADA:',
+      JSON.stringify(parsed),
+      'FONTES ORIGINAIS DISPONÍVEIS:',
+      fontesText
+    ].join('\\n');
+    const respostaReparada = await gerarConteudoGeminiComRetry(ai, {
+      contents: promptReparacaoEstrutural,
+      config: {
+        responseMimeType: 'application/json',
+        temperature: 0,
+        maxOutputTokens: 32768
+      }
+    }, 'reparação da estrutura JSON do TCC');
+    try {
+      parsed = JSON.parse(limparJson(respostaReparada && respostaReparada.text));
+    } catch {
+      throw new Error('A IA não conseguiu reparar o JSON acadêmico. Nenhum documento foi liberado.');
+    }
+    if (!validarSecoes(parsed)) {
+      throw new Error('A IA retornou uma estrutura incompleta mesmo após a tentativa de reparação. Nenhum documento será apresentado como concluído.');
+    }
   }
 
   await onProgress(72, 'Redação acadêmica produzida. Conferindo citações e evidências nos artigos selecionados...');
