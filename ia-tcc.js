@@ -444,6 +444,27 @@ function validarEvidenciasTextuais(dados, fontes) {
       }
     }
 
+    // Recuperação segura de erro de índice zero-based/um-based:
+    // examine somente os dois vizinhos imediatos na MESMA seção e aceite
+    // apenas se exatamente um deles contiver o marcador da mesma fonte.
+    // Isso corrige o deslocamento de uma posição sem escolher entre vários
+    // parágrafos nem alterar a fonte citada.
+    if (!correspondencia && typeof evidencia.secao === 'string' &&
+        secoes.includes(evidencia.secao) && Number.isInteger(evidencia.indiceParagrafo)) {
+      const lista = dados[evidencia.secao];
+      const candidatosAdjacentes = [-1, 1]
+        .map(deslocamento => evidencia.indiceParagrafo + deslocamento)
+        .filter(indice => indice >= 0 && Array.isArray(lista) && indice < lista.length)
+        .map(indice => ({ indice, paragrafo: lista[indice] }))
+        .filter(item => typeof item.paragrafo === 'string' &&
+          (item.paragrafo.match(/\\[F\\d+\\]/g) || []).includes('[' + fonteId + ']'));
+      if (candidatosAdjacentes.length === 1) {
+        const item = candidatosAdjacentes[0];
+        const chaveAdjacente = chaveParagrafoFonte(item.paragrafo, fonteId);
+        correspondencia = { chave: chaveAdjacente, registro: paragrafosComCitacao.get(chaveAdjacente) };
+      }
+    }
+
     // Se o índice estrutural vier incorreto, só tente recuperar quando o
     // modelo também devolver o texto do parágrafo. A recuperação é exata ou
     // muito próxima, única e restrita à mesma fonte; nunca associa por fonte
@@ -477,7 +498,14 @@ function validarEvidenciasTextuais(dados, fontes) {
       correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, fonteId, paragrafosComCitacao);
     }
     if (!correspondencia) {
-      throw new Error('A evidência não pôde ser vinculada com segurança a um parágrafo citado. A fonte e o trecho literal não foram alterados.');
+      const secaoInformada = typeof evidencia.secao === 'string' ? evidencia.secao : 'ausente';
+      const indiceInformado = Number.isInteger(evidencia.indiceParagrafo) ? String(evidencia.indiceParagrafo) : 'ausente';
+      const candidatosFonte = [...paragrafosComCitacao.values()].filter(registro => registro.fonteId === fonteId).length;
+      throw new Error('A evidência ' + fonteId + ' não pôde ser vinculada com segurança: seção=' +
+        secaoInformada + ', índice=' + indiceInformado + ', parágrafo=' +
+        (typeof evidencia.paragrafo === 'string' ? 'informado' : 'ausente') +
+        ', parágrafos citados para essa fonte=' + candidatosFonte +
+        '. A fonte e o trecho literal não foram alterados.');
     }
     const chave = correspondencia.chave;
     const fonte = fontes.find(item => item.idFonte === fonteId);
