@@ -101,7 +101,17 @@ function calcularRetryAt(attempts = 1, now = Date.now()) {
   return new Date(now + minutos * 60 * 1000);
 }
 
-async function recoverStaleGenerations(minutes = 15) {
+async function touchGenerationLock(id) {
+  const res = await db.query(`
+    UPDATE tcc_generation_queue
+    SET locked_at=now(), updated_at=now()
+    WHERE id=$1 AND status='processing'
+    RETURNING id
+  `, [id]);
+  return res.rowCount > 0;
+}
+
+async function recoverStaleGenerations(minutes = 20) {
   const res = await db.query(`
     UPDATE tcc_generation_queue
     SET status='pending', locked_at=NULL, retry_at=now(),
@@ -121,6 +131,7 @@ module.exports = {
   markGenerationWaiting,
   markGenerationCompleted,
   markGenerationFailed,
+  touchGenerationLock,
   recoverStaleGenerations,
   calcularRetryAt
 };
