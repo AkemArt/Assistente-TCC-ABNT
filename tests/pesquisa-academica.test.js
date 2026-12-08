@@ -459,10 +459,10 @@ test('limita trechos literais de artigos a 25 palavras e mantém o link para lei
     metodologia: [], discussao: [], conclusao: [],
     evidencias: [{ paragrafo, fonteId: 'F1', trecho }]
   };
-  assert.throws(
-    () => validarEvidenciasTextuais(dados, [fonte]),
-    /excede o limite de 25 palavras/
-  );
+  const resultado = validarEvidenciasTextuais(dados, [fonte]);
+  assert.equal(resultado.length, 1);
+  assert.equal(resultado[0].trecho, trecho.split(' ').slice(0, 25).join(' '));
+  assert.ok(resultado[0].textoFonte.includes(trecho));
 });
 
 test('exige fonte em cada parágrafo de introdução, teoria, discussão e conclusão', () => {
