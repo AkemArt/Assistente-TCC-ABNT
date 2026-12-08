@@ -973,7 +973,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
     } catch (error) {
       const mensagemErro = String(error && error.message || error);
       const falhaDeIndiceEvidencia =
-        /não pôde ser vinculada com segurança|Uma afirmação citada não possui trecho literal de apoio correspondente/i.test(mensagemErro);
+        /não pôde ser vinculada com segurança|Uma afirmação citada não possui trecho literal de apoio correspondente|excede o limite de 25 palavras|curto demais para identificar a evidência|não foi localizado no texto recuperado|duplicadas e divergentes para a mesma afirmação/i.test(mensagemErro);
 
       if (falhaDeIndiceEvidencia && tentativa < maxTentativasCorrecaoEvidencia) {
         await onProgress(76, 'Ajustando a correspondência entre citações e índices dos parágrafos, sem alterar fontes ou trechos literais...');
@@ -982,11 +982,12 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
           '',
           'CORREÇÃO ESTRUTURAL OBRIGATÓRIA DAS EVIDÊNCIAS:',
           'A versão anterior não vinculou corretamente todas as evidências aos parágrafos. Preserve integralmente o texto dos parágrafos e os marcadores [F#], a menos que um parágrafo não possa ser sustentado pela fonte indicada.',
-          'Recrie SOMENTE o array evidencias com um objeto para cada ocorrência de marcador [F#] em cada parágrafo citado.',
+          'Recrie SOMENTE o array evidencias com exatamente um objeto por combinação única de seção + índice do parágrafo + fonte. Não repita o mesmo objeto nem duplique a mesma afirmação e fonte.',
           'Para cada objeto, use a chave secao exatamente como no JSON e indiceParagrafo como a posição ZERO-BASED do parágrafo dentro do array daquela seção. Conte os elementos do array desde zero; não conte títulos nem parágrafos de outras seções.',
-          'O campo fonteId deve corresponder exatamente ao marcador [F#] daquele parágrafo. O campo trecho deve ser copiado literalmente da fonte indicada, com 3 a 25 palavras.',
+          'O campo fonteId deve corresponder exatamente ao marcador [F#] daquele parágrafo. O campo trecho deve ser copiado literalmente da fonte indicada, sem alterar palavras, e conter no mínimo 3 e no máximo 25 palavras. Conte as palavras antes de responder.',
+          'Se o trecho original tiver mais de 25 palavras, selecione uma frase contínua menor, de 3 a 25 palavras, que apareça exatamente no texto da mesma fonte e sustente a afirmação. Nunca invente, parafraseie ou misture trechos.',
           'Não invente índices, não use índices globais, não copie índice de outra seção e não associe um trecho a uma afirmação diferente.',
-          'Se não houver trecho que sustente diretamente o parágrafo, remova o marcador e transforme a afirmação em limitação ou questão em aberto.',
+          'Se não houver trecho literal de 3 a 25 palavras que sustente diretamente o parágrafo, remova o marcador e transforme a afirmação em limitação ou questão em aberto.',
           'JSON ANTERIOR PARA CORREÇÃO:',
           JSON.stringify(parsed),
           'FONTES E TRECHOS DISPONÍVEIS:',
