@@ -1,0 +1,84 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { validarEvidenciasTextuais } = require('../ia-tcc');
+
+const fonte = {
+  idFonte: 'F1',
+  titulo: 'Estudo sobre IA no ensino superior',
+  resumo: 'A inteligência artificial generativa pode apoiar atividades de aprendizagem no ensino superior quando utilizada com orientação pedagógica e avaliação crítica dos resultados.',
+  statusTextoCompleto: 'Somente resumo disponível'
+};
+
+function dadosBase({ introducao, evidencias }) {
+  return {
+    introducao,
+    problemaPesquisa: [],
+    objetivos: [],
+    fundamentacaoTeorica: [],
+    metodologia: [],
+    discussao: [],
+    conclusao: [],
+    evidencias
+  };
+}
+
+test('recupera vínculo quando índice informado está incorreto, sem trocar a fonte', () => {
+  const paragrafo = 'A inteligência artificial generativa pode apoiar atividades de aprendizagem no ensino superior, desde que exista orientação pedagógica e avaliação crítica. [F1]';
+  const resultado = validarEvidenciasTextuais(
+    dadosBase({
+      introducao: [paragrafo],
+      evidencias: [{
+        secao: 'introducao',
+        indiceParagrafo: 7,
+        fonteId: 'F1',
+        trecho: 'pode apoiar atividades de aprendizagem no ensino superior'
+      }]
+    }),
+    [fonte]
+  );
+
+  assert.equal(resultado.length, 1);
+  assert.equal(resultado[0].fonteId, 'F1');
+  assert.equal(resultado[0].paragrafo, paragrafo);
+});
+
+test('recupera vínculo quando modelo omite seção e índice, se há apenas um candidato para a fonte', () => {
+  const paragrafo = 'A inteligência artificial generativa pode apoiar atividades de aprendizagem no ensino superior, desde que exista orientação pedagógica e avaliação crítica. [F1]';
+  const resultado = validarEvidenciasTextuais(
+    dadosBase({
+      introducao: [paragrafo],
+      evidencias: [{
+        fonteId: 'F1',
+        trecho: 'pode apoiar atividades de aprendizagem no ensino superior'
+      }]
+    }),
+    [fonte]
+  );
+
+  assert.equal(resultado.length, 1);
+  assert.equal(resultado[0].fonteId, 'F1');
+  assert.equal(resultado[0].paragrafo, paragrafo);
+});
+
+test('rejeita associação ambígua quando a mesma fonte aparece em mais de um parágrafo', () => {
+  const p1 = 'A inteligência artificial generativa pode apoiar atividades de aprendizagem no ensino superior, desde que exista orientação pedagógica e avaliação crítica. [F1]';
+  const p2 = 'A inteligência artificial generativa também pode apoiar atividades de aprendizagem no ensino superior com orientação pedagógica e revisão dos resultados. [F1]';
+
+  assert.throws(
+    () => validarEvidenciasTextuais(
+      dadosBase({
+        introducao: [p1, p2],
+        evidencias: [{
+          secao: 'introducao',
+          indiceParagrafo: 9,
+          fonteId: 'F1',
+          trecho: 'pode apoiar atividades de aprendizagem no ensino superior'
+        }]
+      }),
+      [fonte]
+    ),
+    /não pôde ser vinculada com segurança/
+  );
+});
