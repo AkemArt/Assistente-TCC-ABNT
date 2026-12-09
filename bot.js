@@ -1922,7 +1922,7 @@ client.on(Events.InteractionCreate, async interaction => {
 });
 
 // ======================================================
-// SERVIDOR HTTP (HEALTH-CHECK PARA O RENDER)
+// SERVIDOR HTTP (HEALTH-CHECK PARA O RAILWAY)
 // ======================================================
 
 const PORT = process.env.PORT || 3000;
@@ -1942,7 +1942,7 @@ const server = http.createServer((req, res) => {
     const pronto = client.isReady();
     const payload = JSON.stringify({
       status: pronto ? 'online' : 'starting',
-      service: 'assistente-tcc-abnt',
+      service: process.env.RAILWAY_SERVICE_NAME || 'Assistente-TCC-ABNT',
       timestamp: new Date().toISOString()
     });
     res.writeHead(pronto ? 200 : 503, {
