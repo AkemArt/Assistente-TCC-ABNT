@@ -520,11 +520,11 @@ function validarEvidenciasTextuais(dados, fontes) {
     // Compatibilidade com modelos que omitem os campos estruturais:
     // só recupera automaticamente se existir exatamente um parágrafo ainda
     // não vinculado para a mesma fonte em todo o documento. Nunca troca a fonte.
-    if (!correspondencia) {
-      // Mesmo quando seção/índice foram informados, o modelo pode errar o índice.
-      // Se, para a MESMA fonte, existir exatamente um parágrafo ainda não vinculado
-      // em todo o documento, a recuperação é inequívoca e não altera a atribuição
-      // científica. Com dois ou mais candidatos, a validação continua bloqueando.
+    if (!correspondencia && typeof evidencia.paragrafo !== 'string') {
+      // A recuperação por exclusividade só é segura quando o modelo não enviou
+      // uma cópia textual para conferência. Se o texto foi informado, ele deve
+      // corresponder a uma candidata; não podemos ignorar uma divergência e
+      // escolher o único parágrafo restante apenas por exclusão.
       const candidatosEstruturais = [...paragrafosComCitacao.entries()].filter(([chave, registro]) =>
         registro.fonteId === fonteId && !evidenciasValidadas.has(chave)
       );
