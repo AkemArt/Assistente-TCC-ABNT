@@ -121,21 +121,21 @@ test('ignora repetição idêntica da mesma evidência sem duplicar a afirmaçã
   assert.equal(resultado[0].fonteId, 'F1');
 });
 
-test('rejeita evidências divergentes para a mesma afirmação e fonte', () => {
+test('consolida evidências divergentes para a mesma afirmação e fonte sem perder rastreabilidade', () => {
   const paragrafo = 'A inteligência artificial generativa pode apoiar atividades de aprendizagem no ensino superior, desde que exista orientação pedagógica e avaliação crítica. [F1]';
-  assert.throws(
-    () => validarEvidenciasTextuais(
-      dadosBase({
-        introducao: [paragrafo],
-        evidencias: [
-          { secao: 'introducao', indiceParagrafo: 0, fonteId: 'F1', trecho: 'pode apoiar atividades de aprendizagem no ensino superior' },
-          { secao: 'introducao', indiceParagrafo: 0, fonteId: 'F1', trecho: 'com orientação pedagógica e avaliação crítica dos resultados' }
-        ]
-      }),
-      [fonte]
-    ),
-    /duplicadas e divergentes/
+  const resultado = validarEvidenciasTextuais(
+    dadosBase({
+      introducao: [paragrafo],
+      evidencias: [
+        { secao: 'introducao', indiceParagrafo: 0, fonteId: 'F1', trecho: 'pode apoiar atividades de aprendizagem no ensino superior' },
+        { secao: 'introducao', indiceParagrafo: 0, fonteId: 'F1', trecho: 'com orientação pedagógica e avaliação crítica dos resultados' }
+      ]
+    }),
+    [fonte]
   );
+  assert.equal(resultado.length, 1);
+  assert.equal(resultado[0].fonteId, 'F1');
+  assert.ok(fonte.resumo.toLowerCase().includes(resultado[0].trecho.toLowerCase()));
 });
 
 
