@@ -475,7 +475,7 @@ function validarEvidenciasTextuais(dados, fontes) {
         const indiceId = Number(matchId[2]);
         const paragrafoId = Array.isArray(dados[secaoId]) ? dados[secaoId][indiceId] : null;
         if (typeof paragrafoId === 'string' &&
-            (paragrafoId.match(/\\[F\\d+\\]/g) || []).includes('[' + fonteId + ']')) {
+            (paragrafoId.match(/\[F\d+\]/g) || []).includes('[' + fonteId + ']')) {
           const chaveId = chaveParagrafoFonte(paragrafoId, fonteId);
           correspondencia = { chave: chaveId, registro: paragrafosComCitacao.get(chaveId) };
         }
@@ -1148,7 +1148,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
           ...['introducao', 'problemaPesquisa', 'objetivos', 'fundamentacaoTeorica', 'metodologia', 'discussao', 'conclusao']
             .flatMap(secao => (Array.isArray(parsed[secao]) ? parsed[secao] : [])
               .map((paragrafo, indiceParagrafo) => {
-                const marcadores = String(paragrafo || '').match(/\\[F\\d+\\]/g) || [];
+                const marcadores = String(paragrafo || '').match(/\[F\d+\]/g) || [];
                 return marcadores.length
                   ? JSON.stringify({ idParagrafo: secao + ':' + indiceParagrafo, secao, indiceParagrafo, marcadores, paragrafo: String(paragrafo) })
                   : null;
