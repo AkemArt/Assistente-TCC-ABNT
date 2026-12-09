@@ -399,6 +399,28 @@ function resolverParagrafoEvidencia(paragrafoInformado, fonteId, paragrafosComCi
   return { chave: candidatos[0].chave, registro: candidatos[0].registro };
 }
 
+function pontuarTrechoParaAfirmacao(paragrafo, trecho) {
+  const termosAfirmacao = new Set(
+    normalizarParagrafoEvidencia(paragrafo).split(' ').filter(termo => termo.length >= 4)
+  );
+  const termosTrecho = [...new Set(
+    normalizarParaComparacao(trecho).split(' ').filter(termo => termo.length >= 4)
+  )];
+  const correspondencias = termosTrecho.filter(termo => termosAfirmacao.has(termo)).length;
+  return {
+    correspondencias,
+    proporcao: termosTrecho.length ? correspondencias / termosTrecho.length : 0,
+    palavras: (String(trecho).match(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu) || []).length
+  };
+}
+
+function compararPontuacoesTrecho(a, b) {
+  if (!b) return 1;
+  if (a.correspondencias !== b.correspondencias) return a.correspondencias - b.correspondencias;
+  if (Math.abs(a.proporcao - b.proporcao) > 0.0001) return a.proporcao - b.proporcao;
+  return a.palavras - b.palavras;
+}
+
 function validarEvidenciasTextuais(dados, fontes) {
   if (!Array.isArray(dados.evidencias) || !dados.evidencias.length) {
     throw new Error('A IA não forneceu trechos de evidência rastreáveis. Nenhuma afirmação acadêmica será tratada como comprovada.');
@@ -426,6 +448,7 @@ function validarEvidenciasTextuais(dados, fontes) {
   }
 
   const evidenciasValidadas = new Map();
+  const pontuacoesEvidencia = new Map();
   for (const evidencia of dados.evidencias) {
     if (!evidencia || typeof evidencia.fonteId !== 'string' || typeof evidencia.trecho !== 'string') {
       throw new Error('A estrutura de evidências retornada pela IA está incompleta.');
@@ -535,15 +558,6 @@ function validarEvidenciasTextuais(dados, fontes) {
     if (!(' ' + textoNormalizado + ' ').includes(' ' + trechoNormalizado + ' ')) {
       throw new Error('O trecho atribuído à fonte ' + fonteId + ' não foi localizado no texto recuperado. A afirmação foi bloqueada.');
     }
-    if (evidenciasValidadas.has(chave)) {
-      const evidenciaAnterior = evidenciasValidadas.get(chave);
-      const trechoAnterior = normalizarParaComparacao(evidenciaAnterior.trecho);
-      // Alguns modelos repetem o mesmo objeto de evidência no JSON. Uma
-      // repetição idêntica não cria uma segunda afirmação nem muda a fonte;
-      // descarte-a. Se o excerto divergir, mantenha a falha conservadora.
-      if (trechoAnterior === trechoNormalizado) continue;
-      throw new Error('Há evidências duplicadas e divergentes para a mesma afirmação e fonte.');
-    }
     let indiceTrecho = textoBase.toLowerCase().indexOf(trechoLiteral.toLowerCase());
     if (indiceTrecho < 0) {
       // Se a correspondência dependeu de normalização de PDF, estima a posição
@@ -559,14 +573,30 @@ function validarEvidenciasTextuais(dados, fontes) {
     const fimContexto = indiceTrecho >= 0
       ? Math.min(textoBase.length, indiceTrecho + trechoLiteral.length + 4500)
       : Math.min(textoBase.length, 18000);
-    evidenciasValidadas.set(chave, {
+    const evidenciaCandidata = {
       paragrafo: paragrafosComCitacao.get(chave).paragrafo,
       fonteId,
       trecho: trechoLiteral,
       textoFonte: textoBase.slice(inicioContexto, fimContexto),
       statusTextoCompleto: fonte.statusTextoCompleto || 'Somente resumo disponível',
       titulo: fonte.titulo
-    });
+    };
+    const pontuacaoCandidata = pontuarTrechoParaAfirmacao(evidenciaCandidata.paragrafo, trechoLiteral);
+
+    if (evidenciasValidadas.has(chave)) {
+      const pontuacaoAnterior = pontuacoesEvidencia.get(chave);
+      // O modelo pode fornecer dois trechos literais diferentes para a mesma
+      // afirmação e fonte. Isso não cria duas afirmações: conservamos um único
+      // trecho, priorizando o que compartilha mais termos com a afirmação.
+      // A auditoria semântica posterior continua obrigatória e pode reprovar.
+      if (compararPontuacoesTrecho(pontuacaoCandidata, pontuacaoAnterior) > 0) {
+        evidenciasValidadas.set(chave, evidenciaCandidata);
+        pontuacoesEvidencia.set(chave, pontuacaoCandidata);
+      }
+      continue;
+    }
+    evidenciasValidadas.set(chave, evidenciaCandidata);
+    pontuacoesEvidencia.set(chave, pontuacaoCandidata);
   }
 
   for (const [chave] of paragrafosComCitacao) {
@@ -1100,7 +1130,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
           '',
           'CORREÇÃO ESTRUTURAL OBRIGATÓRIA DAS EVIDÊNCIAS:',
           'A versão anterior não vinculou corretamente todas as evidências aos parágrafos. Preserve integralmente o texto dos parágrafos e os marcadores [F#], a menos que um parágrafo não possa ser sustentado pela fonte indicada.',
-          'Recrie SOMENTE o array evidencias com exatamente um objeto por combinação única de seção + índice do parágrafo + fonte. Não repita o mesmo objeto nem duplique a mesma afirmação e fonte.',
+          'Recrie SOMENTE o array evidencias com exatamente um objeto por combinação única de seção + índice do parágrafo + fonte. Se houver mais de um trecho literal possível para a mesma afirmação e fonte, escolha apenas um, o que melhor sustenta a afirmação; não devolva objetos duplicados com trechos diferentes para a mesma combinação.',
           'Para cada objeto, use a chave secao exatamente como no JSON e indiceParagrafo como a posição ZERO-BASED do parágrafo dentro do array daquela seção. Conte os elementos do array desde zero; não conte títulos nem parágrafos de outras seções. Inclua também paragrafo com a cópia exata do parágrafo citado, sem alterar palavras e podendo remover apenas o marcador [F#].',
           'O campo fonteId deve corresponder exatamente ao marcador [F#] daquele parágrafo. O campo trecho deve ser copiado literalmente da fonte indicada, sem alterar palavras, e conter no mínimo 3 e no máximo 25 palavras. Conte as palavras antes de responder.',
           'Se o trecho original tiver mais de 25 palavras, selecione uma frase contínua menor, de 3 a 25 palavras, que apareça exatamente no texto da mesma fonte e sustente a afirmação. Nunca invente, parafraseie ou misture trechos.',
