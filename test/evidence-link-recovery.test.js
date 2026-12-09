@@ -44,6 +44,26 @@ test('recupera índice estrutural incorreto quando há um único parágrafo para
   assert.equal(resultado[0].paragrafo, paragrafo);
 });
 
+test('recupera índice errado usando cópia parcial do parágrafo na mesma seção', () => {
+  const paragrafo = 'A inteligência artificial generativa pode apoiar atividades de aprendizagem no ensino superior, desde que exista orientação pedagógica e avaliação crítica. [F1]';
+  const resultado = validarEvidenciasTextuais(
+    dadosBase({
+      introducao: [paragrafo],
+      evidencias: [{
+        secao: 'introducao',
+        indiceParagrafo: 8,
+        fonteId: 'F1',
+        paragrafo: 'A inteligência artificial generativa pode apoiar atividades de aprendizagem no ensino superior',
+        trecho: 'pode apoiar atividades de aprendizagem no ensino superior'
+      }]
+    }),
+    [fonte]
+  );
+  assert.equal(resultado.length, 1);
+  assert.equal(resultado[0].fonteId, 'F1');
+  assert.equal(resultado[0].paragrafo, paragrafo);
+});
+
 test('recupera vínculo quando modelo omite seção e índice, se há apenas um candidato para a fonte', () => {
   const paragrafo = 'A inteligência artificial generativa pode apoiar atividades de aprendizagem no ensino superior, desde que exista orientação pedagógica e avaliação crítica. [F1]';
   const resultado = validarEvidenciasTextuais(
