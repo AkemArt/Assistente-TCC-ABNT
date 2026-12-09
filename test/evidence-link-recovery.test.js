@@ -44,6 +44,27 @@ test('recupera índice estrutural incorreto quando há um único parágrafo para
   assert.equal(resultado[0].paragrafo, paragrafo);
 });
 
+test('resolve vínculo pelo identificador canônico mesmo com cópia textual truncada e vários parágrafos da fonte', () => {
+  const p0 = 'A inteligência artificial generativa pode apoiar atividades de aprendizagem no ensino superior com orientação pedagógica. [F1]';
+  const p1 = 'A inteligência artificial generativa exige avaliação crítica e supervisão humana no contexto universitário. [F1]';
+  const resultado = validarEvidenciasTextuais(
+    dadosBase({
+      introducao: [p0, p1],
+      evidencias: [{
+        idParagrafo: 'introducao:1',
+        secao: 'introducao',
+        indiceParagrafo: 0,
+        fonteId: 'F1',
+        paragrafo: 'Texto truncado pelo modelo.',
+        trecho: 'avaliação crítica e supervisão humana no contexto universitário'
+      }]
+    }),
+    [fonte]
+  );
+  assert.equal(resultado.length, 1);
+  assert.equal(resultado[0].paragrafo, p1);
+});
+
 test('mantém o índice canônico quando a cópia textual auxiliar veio truncada', () => {
   const paragrafo = 'A inteligência artificial generativa pode apoiar atividades de aprendizagem no ensino superior, desde que exista orientação pedagógica e avaliação crítica dos resultados. [F1]';
   const resultado = validarEvidenciasTextuais(
