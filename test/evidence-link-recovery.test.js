@@ -137,3 +137,65 @@ test('rejeita evidências divergentes para a mesma afirmação e fonte', () => {
     /duplicadas e divergentes/
   );
 });
+
+
+test('localiza trecho literal quando o PDF quebra uma palavra com hífen no fim da linha', () => {
+  const textoCompleto = 'A inteligência artificial pode apoiar a aprendi-\nzagem no ensino superior, desde que haja orientação pedagógica e avaliação crítica dos resultados.';
+  const paragrafo = 'A inteligência artificial pode apoiar a aprendizagem no ensino superior com orientação pedagógica e avaliação crítica. [F1]';
+  const resultado = validarEvidenciasTextuais(
+    dadosBase({
+      introducao: [paragrafo],
+      evidencias: [{
+        secao: 'introducao',
+        indiceParagrafo: 0,
+        fonteId: 'F1',
+        trecho: 'pode apoiar a aprendizagem no ensino superior'
+      }]
+    }),
+    [{ ...fonte, textoCompleto }]
+  );
+
+  assert.equal(resultado.length, 1);
+  assert.equal(resultado[0].fonteId, 'F1');
+});
+
+test('normaliza ligaturas tipográficas comuns em texto extraído de PDF', () => {
+  const textoCompleto = 'A análise cientíﬁca dos resultados exige avaliação crítica e orientação pedagógica.';
+  const paragrafo = 'A análise científica dos resultados exige avaliação crítica. [F1]';
+  const resultado = validarEvidenciasTextuais(
+    dadosBase({
+      introducao: [paragrafo],
+      evidencias: [{
+        secao: 'introducao',
+        indiceParagrafo: 0,
+        fonteId: 'F1',
+        trecho: 'análise científica dos resultados'
+      }]
+    }),
+    [{ ...fonte, textoCompleto }]
+  );
+
+  assert.equal(resultado.length, 1);
+  assert.equal(resultado[0].fonteId, 'F1');
+});
+
+test('não aceita excerto encontrado somente dentro de uma palavra maior', () => {
+  const textoCompleto = 'O estudo descreve aprendizagem artificialidade e resultados sem correspondência literal.';
+  const paragrafo = 'O estudo descreve aprendizagem e resultados. [F1]';
+
+  assert.throws(
+    () => validarEvidenciasTextuais(
+      dadosBase({
+        introducao: [paragrafo],
+        evidencias: [{
+          secao: 'introducao',
+          indiceParagrafo: 0,
+          fonteId: 'F1',
+          trecho: 'aprendizagem artificial e resultados'
+        }]
+      }),
+      [{ ...fonte, textoCompleto }]
+    ),
+    /não foi localizado no texto recuperado/
+  );
+});
