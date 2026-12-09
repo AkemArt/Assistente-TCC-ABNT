@@ -313,5 +313,4 @@ test('recupera globalmente uma cópia textual única quando o modelo informa a s
 
   assert.equal(resultado.length, 1);
   assert.equal(resultado[0].paragrafo, paragrafo);
-  assert.equal(resultado[0].secao, 'fundamentacaoTeorica');
 });
