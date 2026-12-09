@@ -105,27 +105,35 @@ test('rejeita associação ambígua quando a mesma fonte aparece em mais de um p
   );
 });
 
-test('não aceita índice correto quando o parágrafo informado aponta para outro texto', () => {
-  const p1 = 'A inteligência artificial generativa pode apoiar atividades de aprendizagem no ensino superior, desde que exista orientação pedagógica e avaliação crítica. [F1]';
+test('prioriza o texto do parágrafo quando o índice estrutural aponta para outro marcador', () => {
+  const p1 = 'A inteligência artificial generativa pode apoiar atividades de aprendizagem no ensino superior, desde que exista orientação pedagógica e avaliação crítica. [F2]';
   const p2 = 'A inteligência artificial generativa também pode apoiar atividades de aprendizagem no ensino superior com orientação pedagógica e revisão dos resultados. [F1]';
-  assert.throws(
-    () => validarEvidenciasTextuais(
-      dadosBase({
-        introducao: [p1, p2],
-        evidencias: [{
+  const resultado = validarEvidenciasTextuais(
+    dadosBase({
+      introducao: [p1, p2],
+      evidencias: [
+        {
           secao: 'introducao',
           indiceParagrafo: 0,
           fonteId: 'F1',
-          paragrafo: 'A inteligência artificial generativa também pode apoiar atividades de aprendizagem no ensino superior com orientação pedagógica e revisão dos resultados.',
+          paragrafo: p2.replace(' [F1]', ''),
           trecho: 'pode apoiar atividades de aprendizagem no ensino superior'
-        }]
-      }),
-      [fonte]
-    ),
-    /não pôde ser vinculada com segurança/
+        },
+        {
+          secao: 'introducao',
+          indiceParagrafo: 0,
+          fonteId: 'F2',
+          paragrafo: p1.replace(' [F2]', ''),
+          trecho: 'pode apoiar atividades de aprendizagem no ensino superior'
+        }
+      ]
+    }),
+    [fonte, { ...fonte, idFonte: 'F2' }]
   );
+  assert.equal(resultado.length, 2);
+  assert.equal(resultado.find(item => item.fonteId === 'F1').paragrafo, p2);
+  assert.equal(resultado.find(item => item.fonteId === 'F2').paragrafo, p1);
 });
-
 test('ignora repetição idêntica da mesma evidência sem duplicar a afirmação', () => {
   const paragrafo = 'A inteligência artificial generativa pode apoiar atividades de aprendizagem no ensino superior, desde que exista orientação pedagógica e avaliação crítica. [F1]';
   const evidencia = {
