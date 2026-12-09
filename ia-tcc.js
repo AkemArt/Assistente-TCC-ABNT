@@ -1078,9 +1078,21 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
             maxOutputTokens: 32768
           }
         }, 'correção estrutural dos vínculos de evidência');
-        parsed = JSON.parse(limparJson(respostaEstrutural && respostaEstrutural.text));
+        const respostaEstruturalParsed = JSON.parse(limparJson(respostaEstrutural && respostaEstrutural.text));
+        // O pedido acima solicita a recriação SOMENTE de evidencias. Alguns modelos
+        // devolvem corretamente apenas esse array, sem repetir as demais seções.
+        // Nesse caso, preservamos o conteúdo original e substituímos apenas evidencias.
+        const evidenciasCorrigidas = Array.isArray(respostaEstruturalParsed)
+          ? respostaEstruturalParsed
+          : respostaEstruturalParsed && Array.isArray(respostaEstruturalParsed.evidencias)
+            ? respostaEstruturalParsed.evidencias
+            : null;
+        if (!evidenciasCorrigidas || evidenciasCorrigidas.length === 0) {
+          throw new Error('A correção dos vínculos de evidência não retornou um array válido de evidencias. Nenhum documento será liberado.');
+        }
+        parsed = { ...parsed, evidencias: evidenciasCorrigidas };
         if (!validarSecoes(parsed)) {
-          throw new Error('A correção dos vínculos de evidência retornou estrutura incompleta. Nenhum documento será liberado.');
+          throw new Error('O array corrigido de evidências não passou pela validação estrutural. Nenhum documento será liberado.');
         }
         continue;
       }
