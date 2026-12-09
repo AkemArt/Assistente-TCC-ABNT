@@ -373,6 +373,63 @@ function limitarTrechoLiteral(trecho, limitePalavras = 25) {
   return texto.slice(0, fim).trim();
 }
 
+/**
+ * Recupera um excerto literalmente existente no conteúdo da fonte.
+ * A seleção é apenas lexical; a auditoria semântica obrigatória decide se
+ * o excerto realmente sustenta a afirmação. Nunca cria ou reescreve palavras.
+ */
+function selecionarTrechoLiteralDaFonte(paragrafo, textoFonte, limitePalavras = 25) {
+  const termosAfirmacao = new Set(
+    normalizarParaComparacao(paragrafo).split(' ').filter(termo => termo.length >= 4)
+  );
+  if (!termosAfirmacao.size) return null;
+
+  const conteudo = String(textoFonte || '');
+  const sentencas = conteudo
+    .replace(/\s+/g, ' ')
+    .split(/(?<=[.!?;])\s+/u)
+    .map(item => item.trim())
+    .filter(Boolean);
+  const candidatas = [];
+
+  for (const sentenca of sentencas) {
+    const palavras = [...sentenca.matchAll(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu)];
+    if (palavras.length < 3) continue;
+    const tamanhos = palavras.length <= limitePalavras
+      ? [palavras.length]
+      : Array.from({ length: palavras.length - limitePalavras + 1 }, (_, i) =>
+          i % 4 === 0 || i === palavras.length - limitePalavras ? limitePalavras : 0
+        ).filter(Boolean);
+    for (const tamanho of tamanhos) {
+      const maxInicio = Math.max(0, palavras.length - tamanho);
+      const passos = tamanho === palavras.length ? [0] :
+        Array.from({ length: Math.floor(maxInicio / 4) + 1 }, (_, i) => i * 4)
+          .concat(maxInicio % 4 ? [maxInicio] : []);
+      for (const inicio of passos) {
+        const primeiro = palavras[inicio];
+        const ultimo = palavras[inicio + tamanho - 1];
+        const trecho = sentenca.slice(primeiro.index, ultimo.index + ultimo[0].length).trim();
+        const termosTrecho = [...new Set(normalizarParaComparacao(trecho).split(' ').filter(t => t.length >= 4))];
+        const correspondencias = termosTrecho.filter(termo => termosAfirmacao.has(termo)).length;
+        if (correspondencias < 2) continue;
+        candidatas.push({
+          trecho,
+          correspondencias,
+          proporcao: termosTrecho.length ? correspondencias / termosTrecho.length : 0,
+          palavras: tamanho
+        });
+      }
+    }
+  }
+
+  candidatas.sort((a, b) =>
+    b.correspondencias - a.correspondencias ||
+    b.proporcao - a.proporcao ||
+    a.palavras - b.palavras
+  );
+  return candidatas[0]?.trecho || null;
+}
+
 function resolverParagrafoEvidencia(paragrafoInformado, fonteId, paragrafosComCitacao, secaoPreferida = null) {
   const chaveExata = chaveParagrafoFonte(paragrafoInformado, fonteId);
   if (paragrafosComCitacao.has(chaveExata)) {
@@ -583,17 +640,35 @@ function validarEvidenciasTextuais(dados, fontes) {
     if (!fonte || !textoBase) {
       throw new Error('A fonte ' + fonteId + ' não possui texto completo nem resumo verificável. Ela não pode sustentar afirmações.');
     }
-    const trechoLiteral = limitarTrechoLiteral(evidencia.trecho, 25);
-    const trechoNormalizado = normalizarParaComparacao(trechoLiteral);
-    const textoNormalizado = normalizarParaComparacao(textoBase);
-    const quantidadePalavrasTrecho = (trechoLiteral.match(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu) || []).length;
-    if (quantidadePalavrasTrecho < 3 || trechoNormalizado.length < 15) {
-      throw new Error('O trecho literal é curto demais para identificar a evidência. Use uma passagem contínua de 3 a 25 palavras.');
+    let trechoLiteral = limitarTrechoLiteral(evidencia.trecho, 25);
+    let trechoNormalizado = normalizarParaComparacao(trechoLiteral);
+    let textoNormalizado = normalizarParaComparacao(textoBase);
+    let quantidadePalavrasTrecho = (trechoLiteral.match(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu) || []).length;
+    const trechoExisteNaFonte = quantidadePalavrasTrecho >= 3 &&
+      trechoNormalizado.length >= 15 &&
+      (' ' + textoNormalizado + ' ').includes(' ' + trechoNormalizado + ' ');
+    if (!trechoExisteNaFonte) {
+      // Não confiar no excerto inventado/parafraseado pelo modelo: recuperar
+      // uma sequência literal do texto real da mesma fonte. A auditoria
+      // semântica posterior continua obrigatória e pode reprovar a afirmação.
+      const trechoRecuperado = selecionarTrechoLiteralDaFonte(
+        paragrafosComCitacao.get(chave).paragrafo,
+        textoBase,
+        25
+      );
+      if (!trechoRecuperado) {
+        throw new Error('O trecho atribuído à fonte ' + fonteId + ' não foi localizado e não existe excerto literal suficientemente relacionado no texto recuperado. A afirmação foi bloqueada.');
+      }
+      console.warn('⚠️ Excerto literal do modelo não localizado para ' + fonteId +
+        '; usando passagem extraída deterministicamente da mesma fonte para auditoria semântica.');
+      trechoLiteral = trechoRecuperado;
+      trechoNormalizado = normalizarParaComparacao(trechoLiteral);
+      textoNormalizado = normalizarParaComparacao(textoBase);
+      quantidadePalavrasTrecho = (trechoLiteral.match(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu) || []).length;
     }
-    // Compara sequências completas de palavras: evita aceitar um excerto
-    // apenas porque aparece como parte de uma palavra maior.
-    if (!(' ' + textoNormalizado + ' ').includes(' ' + trechoNormalizado + ' ')) {
-      throw new Error('O trecho atribuído à fonte ' + fonteId + ' não foi localizado no texto recuperado. A afirmação foi bloqueada.');
+    if (quantidadePalavrasTrecho < 3 || quantidadePalavrasTrecho > 25 ||
+        !(' ' + textoNormalizado + ' ').includes(' ' + trechoNormalizado + ' ')) {
+      throw new Error('O trecho literal da fonte ' + fonteId + ' não passou pela conferência textual. A afirmação foi bloqueada.');
     }
     let indiceTrecho = textoBase.toLowerCase().indexOf(trechoLiteral.toLowerCase());
     if (indiceTrecho < 0) {
