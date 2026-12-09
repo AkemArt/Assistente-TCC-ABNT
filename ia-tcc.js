@@ -378,24 +378,24 @@ function resolverParagrafoEvidencia(paragrafoInformado, fonteId, paragrafosComCi
   if (paragrafosComCitacao.has(chaveExata)) return { chave: chaveExata, registro: paragrafosComCitacao.get(chaveExata) };
 
   // Recuperação conservadora para pequenas omissões de cópia feitas pelo modelo.
-  // Só aceita correspondência única e muito próxima; nunca troca o fonteId.
+  // Aceita apenas uma correspondência forte e claramente superior às demais, sempre dentro da mesma fonte; a auditoria semântica posterior continua obrigatória.
   const tokensInformados = normalizarParagrafoEvidencia(paragrafoInformado).split(' ').filter(Boolean);
-  if (tokensInformados.length < 12) return null;
+  if (tokensInformados.length < 8) return null;
   const conjuntoInformado = new Set(tokensInformados);
   const candidatos = [];
   for (const [chave, registro] of paragrafosComCitacao) {
     if (registro.fonteId !== fonteId) continue;
     const tokensCandidato = normalizarParagrafoEvidencia(registro.paragrafo).split(' ').filter(Boolean);
     const conjuntoCandidato = new Set(tokensCandidato);
-    if (conjuntoCandidato.size < 12) continue;
+    if (conjuntoCandidato.size < 8) continue;
     let intersecao = 0;
     for (const token of conjuntoInformado) if (conjuntoCandidato.has(token)) intersecao += 1;
     const similaridade = (2 * intersecao) / (conjuntoInformado.size + conjuntoCandidato.size);
-    if (similaridade >= 0.92) candidatos.push({ chave, registro, similaridade });
+    if (similaridade >= 0.84) candidatos.push({ chave, registro, similaridade });
   }
   candidatos.sort((a, b) => b.similaridade - a.similaridade);
   if (!candidatos.length) return null;
-  if (candidatos.length > 1 && candidatos[0].similaridade - candidatos[1].similaridade < 0.08) return null;
+  if (candidatos.length > 1 && candidatos[0].similaridade - candidatos[1].similaridade < 0.12) return null;
   return { chave: candidatos[0].chave, registro: candidatos[0].registro };
 }
 
