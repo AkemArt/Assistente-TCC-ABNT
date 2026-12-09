@@ -110,6 +110,8 @@ async function gerarComFreeRouter(request, etapa) {
         text,
         provider: 'openrouter-free',
         model: body?.model || model,
+        finishReason: choice?.finish_reason || null,
+        usage: body?.usage || null,
         candidates: []
       };
     } catch (error) {
