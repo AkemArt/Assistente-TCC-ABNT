@@ -784,23 +784,51 @@ function diagnosticarSecoes(dados) {
           Number.isInteger(item.indiceParagrafo) && item.indiceParagrafo >= 0) {
         local = { secao: item.secao, indiceParagrafo: item.indiceParagrafo };
       }
+      let chaveCorrespondente = null;
       if (local && fonteId) {
-        const chave = local.secao + ':' + local.indiceParagrafo + ':' + fonteId;
-        if (marcadoresPorParagrafo.has(chave)) {
-          paresComEvidencia.add(chave);
-        } else {
-          invalidas.push(indice + ' (não corresponde a um marcador [F#] existente no parágrafo indicado)');
+        const chaveInformada = local.secao + ':' + local.indiceParagrafo + ':' + fonteId;
+        if (marcadoresPorParagrafo.has(chaveInformada)) {
+          chaveCorrespondente = chaveInformada;
         }
-      } else if (!local && typeof item.paragrafo === 'string' && item.paragrafo.trim() && fonteId) {
-        const textoInformado = item.paragrafo.replace(/\[F\d+\]/g, '').trim();
+      }
+
+      // Índices e IDs gerados pelo modelo podem sofrer deslocamento quando ele
+      // reescreve/reordena os parágrafos. Se o endereço estrutural não apontar
+      // para o marcador correto, recupera somente por cópia textual única,
+      // normalizada, e mantendo exatamente a mesma fonte. Nunca associa apenas
+      // pelo fonteId.
+      if (!chaveCorrespondente && typeof item.paragrafo === 'string' &&
+          item.paragrafo.trim() && fonteId) {
+        const textoInformado = normalizarParagrafoEvidencia(item.paragrafo);
         const candidatos = [...marcadoresPorParagrafo.entries()].filter(([, registro]) =>
           registro.fonteId === fonteId &&
-          registro.paragrafo.replace(/\[F\d+\]/g, '').trim() === textoInformado
+          normalizarParagrafoEvidencia(registro.paragrafo) === textoInformado
         );
-        if (candidatos.length === 1) paresComEvidencia.add(candidatos[0][0]);
-        else invalidas.push(indice + ' (cópia textual não identifica um único parágrafo com o mesmo marcador)');
-      } else if (!local) {
-        camposAusentes.push('vínculo com parágrafo citado');
+        if (candidatos.length === 1) {
+          chaveCorrespondente = candidatos[0][0];
+        } else if (candidatos.length > 1) {
+          invalidas.push(indice + ' (cópia textual ambígua: mais de um parágrafo com o mesmo marcador)');
+        }
+      }
+
+      // Sem cópia textual, aceita apenas o deslocamento de uma posição na
+      // mesma seção quando exatamente um dos vizinhos contém a mesma fonte.
+      if (!chaveCorrespondente && !invalidas.some(item => item.startsWith(indice + ' ')) &&
+          local && fonteId && typeof item.paragrafo !== 'string') {
+        const lista = dados[local.secao];
+        const adjacentes = [-1, 1]
+          .map(delta => local.indiceParagrafo + delta)
+          .filter(pos => Array.isArray(lista) && pos >= 0 && pos < lista.length)
+          .map(pos => local.secao + ':' + pos + ':' + fonteId)
+          .filter(chave => marcadoresPorParagrafo.has(chave));
+        if (adjacentes.length === 1) chaveCorrespondente = adjacentes[0];
+      }
+
+      if (chaveCorrespondente) {
+        paresComEvidencia.add(chaveCorrespondente);
+      } else if (!invalidas.some(item => item.startsWith(indice + ' '))) {
+        if (!local && !item.paragrafo) camposAusentes.push('vínculo com parágrafo citado');
+        invalidas.push(indice + ' (não corresponde de forma única a um parágrafo com o mesmo marcador [F#])');
       }
       if (camposAusentes.length) invalidas.push(indice + ' (' + camposAusentes.join(', ') + ')');
     });
