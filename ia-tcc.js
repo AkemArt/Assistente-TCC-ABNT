@@ -465,9 +465,26 @@ function validarEvidenciasTextuais(dados, fontes) {
     const fonteId = 'F' + Number(fonteMatch[1]);
     let correspondencia = null;
 
-    // Preferência pelo vínculo estrutural (seção + índice), que evita depender
+    // Identificador canônico emitido pelo próprio mapa de parágrafos. Como é
+    // copiado literalmente do mapa, evita depender de índices recontados pelo
+    // modelo ou de cópias truncadas do parágrafo.
+    if (typeof evidencia.idParagrafo === 'string') {
+      const matchId = evidencia.idParagrafo.match(/^([A-Za-z]+):(\\d+)$/);
+      if (matchId && secoes.includes(matchId[1])) {
+        const secaoId = matchId[1];
+        const indiceId = Number(matchId[2]);
+        const paragrafoId = Array.isArray(dados[secaoId]) ? dados[secaoId][indiceId] : null;
+        if (typeof paragrafoId === 'string' &&
+            (paragrafoId.match(/\\[F\\d+\\]/g) || []).includes('[' + fonteId + ']')) {
+          const chaveId = chaveParagrafoFonte(paragrafoId, fonteId);
+          correspondencia = { chave: chaveId, registro: paragrafosComCitacao.get(chaveId) };
+        }
+      }
+    }
+
+    // Preferência secundária pelo vínculo estrutural (seção + índice), que evita depender
     // da cópia literal de parágrafos longos feita pelo modelo.
-    if (typeof evidencia.secao === 'string' && Number.isInteger(evidencia.indiceParagrafo)) {
+    if (!correspondencia && typeof evidencia.secao === 'string' && Number.isInteger(evidencia.indiceParagrafo)) {
       const secoesPermitidas = new Set(secoes);
       const lista = secoesPermitidas.has(evidencia.secao) ? dados[evidencia.secao] : null;
       const paragrafoIndexado = Array.isArray(lista) ? lista[evidencia.indiceParagrafo] : null;
@@ -1133,7 +1150,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
               .map((paragrafo, indiceParagrafo) => {
                 const marcadores = String(paragrafo || '').match(/\\[F\\d+\\]/g) || [];
                 return marcadores.length
-                  ? JSON.stringify({ secao, indiceParagrafo, marcadores, paragrafo: String(paragrafo) })
+                  ? JSON.stringify({ idParagrafo: secao + ':' + indiceParagrafo, secao, indiceParagrafo, marcadores, paragrafo: String(paragrafo) })
                   : null;
               })
               .filter(Boolean))
@@ -1144,7 +1161,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
           'CORREÇÃO ESTRUTURAL OBRIGATÓRIA DAS EVIDÊNCIAS:',
           'A versão anterior não vinculou corretamente todas as evidências aos parágrafos. Preserve integralmente o texto dos parágrafos e os marcadores [F#], a menos que um parágrafo não possa ser sustentado pela fonte indicada.',
           'Recrie SOMENTE o array evidencias com exatamente um objeto por combinação única de seção + índice do parágrafo + fonte. Se houver mais de um trecho literal possível para a mesma afirmação e fonte, escolha apenas um, o que melhor sustenta a afirmação; não devolva objetos duplicados com trechos diferentes para a mesma combinação.',
-          'Para cada objeto, use a chave secao exatamente como no JSON e indiceParagrafo como a posição ZERO-BASED do parágrafo dentro do array daquela seção. Conte os elementos do array desde zero; não conte títulos nem parágrafos de outras seções. Inclua também paragrafo com a cópia exata do parágrafo citado, sem alterar palavras e podendo remover apenas o marcador [F#].',
+          'Para cada objeto, copie idParagrafo EXATAMENTE do mapa canônico (formato secao:indice, por exemplo introducao:0). Esse identificador é obrigatório e é o vínculo primário. Copie também secao e indiceParagrafo do mesmo item; não recalcule. Inclua paragrafo com a cópia exata do texto, podendo remover apenas [F#].',
           'O campo fonteId deve corresponder exatamente ao marcador [F#] daquele parágrafo. O campo trecho deve ser copiado literalmente da fonte indicada, sem alterar palavras, e conter no mínimo 3 e no máximo 25 palavras. Conte as palavras antes de responder.',
           'Se o trecho original tiver mais de 25 palavras, selecione uma frase contínua menor, de 3 a 25 palavras, que apareça exatamente no texto da mesma fonte e sustente a afirmação. Nunca invente, parafraseie ou misture trechos.',
           'Não invente índices, não use índices globais, não copie índice de outra seção e não associe um trecho a uma afirmação diferente.',
