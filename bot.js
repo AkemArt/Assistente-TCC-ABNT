@@ -1936,13 +1936,29 @@ function validarTokenWorker(authorization, tokenEsperado) {
 }
 
 const server = http.createServer((req, res) => {
-  // Endpoint público usado por um monitor externo para avisar no Discord
-  // quando o serviço cai e quando volta. Só responde saudável após conectar ao Discord.
+  // Liveness: confirma que o processo HTTP está vivo. Não acoplar ao estado do Discord,
+  // pois uma reconexão transitória do gateway não deve fazer o Railway reiniciar o serviço.
   if ((req.method === 'GET' || req.method === 'HEAD') && req.url === '/healthz') {
+    const payload = JSON.stringify({
+      status: 'online',
+      discordReady: client.isReady(),
+      service: process.env.RAILWAY_SERVICE_NAME || 'Assistente-TCC-ABNT',
+      timestamp: new Date().toISOString()
+    });
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store'
+    });
+    res.end(req.method === 'HEAD' ? undefined : payload);
+    return;
+  }
+
+  // Readiness separado: útil para diagnóstico, mas não usado como liveness pelo Railway.
+  if ((req.method === 'GET' || req.method === 'HEAD') && req.url === '/readyz') {
     const pronto = client.isReady();
     const payload = JSON.stringify({
-      status: pronto ? 'online' : 'starting',
-      service: process.env.RAILWAY_SERVICE_NAME || 'Assistente-TCC-ABNT',
+      status: pronto ? 'ready' : 'waiting_for_discord',
+      discordReady: pronto,
       timestamp: new Date().toISOString()
     });
     res.writeHead(pronto ? 200 : 503, {
