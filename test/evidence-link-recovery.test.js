@@ -57,12 +57,20 @@ test('resolve vínculo pelo identificador canônico mesmo com cópia textual tru
         fonteId: 'F1',
         paragrafo: 'Texto truncado pelo modelo.',
         trecho: 'avaliação crítica dos resultados'
+      }, {
+        idParagrafo: 'introducao:0',
+        secao: 'introducao',
+        indiceParagrafo: 0,
+        fonteId: 'F1',
+        paragrafo: 'Texto parcial.',
+        trecho: 'orientação pedagógica e avaliação crítica dos resultados'
       }]
     }),
     [fonte]
   );
-  assert.equal(resultado.length, 1);
-  assert.equal(resultado[0].paragrafo, p1);
+  assert.equal(resultado.length, 2);
+  assert.ok(resultado.some(item => item.paragrafo === p1));
+  assert.ok(resultado.some(item => item.paragrafo === p0));
 });
 
 test('mantém o índice canônico quando a cópia textual auxiliar veio truncada', () => {
