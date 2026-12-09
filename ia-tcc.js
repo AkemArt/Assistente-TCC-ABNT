@@ -491,7 +491,8 @@ function validarEvidenciasTextuais(dados, fontes) {
     // apenas se exatamente um deles contiver o marcador da mesma fonte.
     // Isso corrige o deslocamento de uma posição sem escolher entre vários
     // parágrafos nem alterar a fonte citada.
-    if (!correspondencia && typeof evidencia.secao === 'string' &&
+    if (!correspondencia && typeof evidencia.paragrafo !== 'string' &&
+        typeof evidencia.secao === 'string' &&
         secoes.includes(evidencia.secao) && Number.isInteger(evidencia.indiceParagrafo)) {
       const lista = dados[evidencia.secao];
       const candidatosAdjacentes = [-1, 1]
