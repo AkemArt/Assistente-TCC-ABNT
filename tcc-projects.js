@@ -215,7 +215,7 @@ async function generateTccResearch(project, onProgress = async () => {}) {
   return gerarRascunhoComPesquisa({
     tema: project.title,
     objetivo: project.objective || project.problem || '',
-    limite: 8,
+    limite: Number(project.pageCount) <= 2 ? 4 : Number(project.pageCount) <= 8 ? 6 : 8,
     pageCount: Number(project.pageCount) || 10,
     onProgress
   });
