@@ -469,7 +469,7 @@ function validarEvidenciasTextuais(dados, fontes) {
     // copiado literalmente do mapa, evita depender de índices recontados pelo
     // modelo ou de cópias truncadas do parágrafo.
     if (typeof evidencia.idParagrafo === 'string') {
-      const matchId = evidencia.idParagrafo.match(/^([A-Za-z]+):(\\d+)$/);
+      const matchId = evidencia.idParagrafo.match(/^([A-Za-z]+):(\d+)$/);
       if (matchId && secoes.includes(matchId[1])) {
         const secaoId = matchId[1];
         const indiceId = Number(matchId[2]);
