@@ -533,7 +533,14 @@ function validarEvidenciasTextuais(dados, fontes) {
       secoes.includes(evidencia.secao) &&
       Number.isInteger(evidencia.indiceParagrafo);
     if (!correspondencia && possuiIndiceEstrutural && typeof evidencia.paragrafo === 'string') {
+      // Primeiro respeita a seção informada. Se o modelo informou uma seção
+      // errada, permite uma recuperação global somente por texto único e para
+      // a mesma fonte. O candidato continua sujeito à validação literal e à
+      // auditoria semântica; nunca se associa apenas pela fonte.
       correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, fonteId, paragrafosComCitacao, evidencia.secao);
+      if (!correspondencia) {
+        correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, fonteId, paragrafosComCitacao);
+      }
     }
     // Compatibilidade com modelos que omitem os campos estruturais:
     // só recupera automaticamente se existir exatamente um parágrafo ainda
