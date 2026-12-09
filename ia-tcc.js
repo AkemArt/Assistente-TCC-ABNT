@@ -476,9 +476,11 @@ function validarEvidenciasTextuais(dados, fontes) {
           evidencia.indiceParagrafo >= 0 &&
           paragrafoIndexado.match(/\[F\d+\]/g)?.includes(marcadorEsperado)) {
         const chaveIndexada = chaveParagrafoFonte(paragrafoIndexado, fonteId);
-        const textoParagrafoConfere = typeof evidencia.paragrafo !== 'string' ||
-          normalizarParagrafoEvidencia(evidencia.paragrafo) === normalizarParagrafoEvidencia(paragrafoIndexado);
-        if (paragrafosComCitacao.has(chaveIndexada) && textoParagrafoConfere) {
+        // O índice estrutural é o vínculo primário definido no prompt. A cópia
+        // textual é apenas uma conferência auxiliar: modelos podem truncá-la ou
+        // reescrevê-la. A afirmação efetivamente auditada será sempre o parágrafo
+        // canônico do índice, e a auditoria semântica posterior pode reprová-la.
+        if (paragrafosComCitacao.has(chaveIndexada)) {
           correspondencia = { chave: chaveIndexada, registro: paragrafosComCitacao.get(chaveIndexada) };
         }
       }
@@ -534,7 +536,10 @@ function validarEvidenciasTextuais(dados, fontes) {
 
     // Compatibilidade com respostas antigas: só aceita cópia exata ou
     // correspondência textual única e muito próxima.
-    if (!correspondencia && typeof evidencia.paragrafo === 'string') {
+    if (!correspondencia && !possuiIndiceEstrutural && typeof evidencia.paragrafo === 'string') {
+      // Só usa busca global por texto nos formatos legados sem índice estrutural.
+      // Se o modelo forneceu seção/índice, não atravessa seções procurando
+      // outro parágrafo parecido depois de falhar na seção indicada.
       correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, fonteId, paragrafosComCitacao);
     }
     if (!correspondencia) {
