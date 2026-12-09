@@ -748,23 +748,66 @@ function diagnosticarSecoes(dados) {
     problemas.push('evidencias: deve ser um array não vazio');
   } else {
     const invalidas = [];
+    const marcadoresPorParagrafo = new Map();
+    for (const secao of secoesTexto) {
+      const paragrafos = Array.isArray(dados[secao]) ? dados[secao] : [];
+      paragrafos.forEach((paragrafo, indiceParagrafo) => {
+        const marcadores = String(paragrafo || '').match(/\\[F\\d+\\]/g) || [];
+        for (const marcador of marcadores) {
+          const fonteId = 'F' + Number(marcador.match(/\\d+/)[0]);
+          marcadoresPorParagrafo.set(secao + ':' + indiceParagrafo + ':' + fonteId, {
+            secao, indiceParagrafo, fonteId, paragrafo: String(paragrafo)
+          });
+        }
+      });
+    }
+    const paresComEvidencia = new Set();
     dados.evidencias.forEach((item, indice) => {
       if (!item || typeof item !== 'object' || Array.isArray(item)) {
         invalidas.push(indice + ' (item não é objeto)');
         return;
       }
       const camposAusentes = [];
-      if (typeof item.fonteId !== 'string' || !item.fonteId.trim()) camposAusentes.push('fonteId');
+      const fonteMatch = typeof item.fonteId === 'string' && item.fonteId.match(/^F(\\d+)$/i);
+      const fonteId = fonteMatch ? 'F' + Number(fonteMatch[1]) : null;
+      if (!fonteId) camposAusentes.push('fonteId válido');
       if (typeof item.trecho !== 'string' || !item.trecho.trim()) camposAusentes.push('trecho');
-      const vinculoEstrutural =
-        typeof item.secao === 'string' &&
-        secoesTexto.includes(item.secao) &&
-        Number.isInteger(item.indiceParagrafo) &&
-        item.indiceParagrafo >= 0;
-      const vinculoLegado = typeof item.paragrafo === 'string' && item.paragrafo.trim().length > 0;
-      if (!vinculoEstrutural && !vinculoLegado) camposAusentes.push('vínculo secao/indiceParagrafo ou paragrafo');
+      let local = null;
+      if (typeof item.idParagrafo === 'string') {
+        const idMatch = item.idParagrafo.match(/^([A-Za-z]+):(\\d+)$/);
+        if (idMatch && secoesTexto.includes(idMatch[1])) {
+          local = { secao: idMatch[1], indiceParagrafo: Number(idMatch[2]) };
+        }
+      }
+      if (!local && typeof item.secao === 'string' &&
+          secoesTexto.includes(item.secao) &&
+          Number.isInteger(item.indiceParagrafo) && item.indiceParagrafo >= 0) {
+        local = { secao: item.secao, indiceParagrafo: item.indiceParagrafo };
+      }
+      if (local && fonteId) {
+        const chave = local.secao + ':' + local.indiceParagrafo + ':' + fonteId;
+        if (marcadoresPorParagrafo.has(chave)) {
+          paresComEvidencia.add(chave);
+        } else {
+          invalidas.push(indice + ' (não corresponde a um marcador [F#] existente no parágrafo indicado)');
+        }
+      } else if (!local && typeof item.paragrafo === 'string' && item.paragrafo.trim() && fonteId) {
+        const textoInformado = item.paragrafo.replace(/\\[F\\d+\\]/g, '').trim();
+        const candidatos = [...marcadoresPorParagrafo.entries()].filter(([, registro]) =>
+          registro.fonteId === fonteId &&
+          registro.paragrafo.replace(/\\[F\\d+\\]/g, '').trim() === textoInformado
+        );
+        if (candidatos.length === 1) paresComEvidencia.add(candidatos[0][0]);
+        else invalidas.push(indice + ' (cópia textual não identifica um único parágrafo com o mesmo marcador)');
+      } else if (!local) {
+        camposAusentes.push('vínculo com parágrafo citado');
+      }
       if (camposAusentes.length) invalidas.push(indice + ' (' + camposAusentes.join(', ') + ')');
     });
+    const semEvidencia = [...marcadoresPorParagrafo.keys()].filter(chave => !paresComEvidencia.has(chave));
+    if (semEvidencia.length) {
+      problemas.push('parágrafos com marcador [F#] sem evidência correspondente: ' + semEvidencia.slice(0, 8).join(', '));
+    }
     if (invalidas.length) problemas.push('evidencias inválidas nos itens: ' + invalidas.slice(0, 8).join('; '));
   }
 
