@@ -637,10 +637,8 @@ async function verificarSustentacaoSemantica(ai, evidencias) {
   return evidencias.map((_, indice) => porIndice.get(indice));
 }
 
-function validarSecoes(dados) {
-  // Somente estas oito estruturas são consumidas na redação, auditoria e montagem
-  // do documento. "limitacoes" e "verificacoes" são campos auxiliares opcionais;
-  // alguns modelos gratuitos omitem esses metadados apesar de entregar o conteúdo.
+function diagnosticarSecoes(dados) {
+  const problemas = [];
   const obrigatorias = [
     'introducao',
     'problemaPesquisa',
@@ -653,42 +651,67 @@ function validarSecoes(dados) {
   ];
   const auxiliaresOpcionais = ['limitacoes', 'verificacoes'];
   const permitidas = new Set([...obrigatorias, ...auxiliaresOpcionais]);
-  if (!dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
+
+  if (!dados || typeof dados !== 'object' || Array.isArray(dados)) {
+    return ['a resposta não é um objeto JSON'];
+  }
+
   const chaves = Object.keys(dados);
-  if (!obrigatorias.every(chave => chaves.includes(chave))) return false;
-  if (chaves.some(chave => !permitidas.has(chave))) return false;
+  const ausentes = obrigatorias.filter(chave => !chaves.includes(chave));
+  const extras = chaves.filter(chave => !permitidas.has(chave));
+  if (ausentes.length) problemas.push('chaves obrigatórias ausentes: ' + ausentes.join(', '));
+  if (extras.length) problemas.push('chaves não permitidas: ' + extras.join(', '));
 
   const secoesTexto = obrigatorias.filter(chave => chave !== 'evidencias');
-  const secoesValidas = secoesTexto.every(chave =>
-    Array.isArray(dados[chave]) &&
-    dados[chave].length > 0 &&
-    dados[chave].every(paragrafo =>
-      typeof paragrafo === 'string' && paragrafo.trim().length >= 20
-    )
-  );
-  if (!secoesValidas) return false;
-
-  if (!Array.isArray(dados.evidencias) || !dados.evidencias.length) return false;
-  const secoesPermitidas = new Set(secoesTexto);
-  const evidenciasValidas = dados.evidencias.every(item => {
-    if (!item || typeof item.fonteId !== 'string' || typeof item.trecho !== 'string') {
-      return false;
+  for (const chave of secoesTexto) {
+    const valor = dados[chave];
+    if (!Array.isArray(valor) || valor.length === 0) {
+      problemas.push(chave + ': deve ser um array não vazio');
+      continue;
     }
-    const vinculoEstrutural =
-      typeof item.secao === 'string' &&
-      secoesPermitidas.has(item.secao) &&
-      Number.isInteger(item.indiceParagrafo) &&
-      item.indiceParagrafo >= 0;
-    const vinculoLegado = typeof item.paragrafo === 'string';
-    return vinculoEstrutural || vinculoLegado;
-  });
-  if (!evidenciasValidas) return false;
+    const invalidos = valor
+      .map((paragrafo, indice) => ({ paragrafo, indice }))
+      .filter(item => typeof item.paragrafo !== 'string' || item.paragrafo.trim().length < 20);
+    if (invalidos.length) {
+      problemas.push(chave + ': ' + invalidos.length + ' parágrafo(s) não textual(is) ou com menos de 20 caracteres');
+    }
+  }
 
-  return auxiliaresOpcionais.every(chave =>
-    dados[chave] === undefined ||
-    (Array.isArray(dados[chave]) &&
-      dados[chave].every(item => typeof item === 'string'))
-  );
+  if (!Array.isArray(dados.evidencias) || dados.evidencias.length === 0) {
+    problemas.push('evidencias: deve ser um array não vazio');
+  } else {
+    const invalidas = [];
+    dados.evidencias.forEach((item, indice) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        invalidas.push(indice + ' (item não é objeto)');
+        return;
+      }
+      const camposAusentes = [];
+      if (typeof item.fonteId !== 'string' || !item.fonteId.trim()) camposAusentes.push('fonteId');
+      if (typeof item.trecho !== 'string' || !item.trecho.trim()) camposAusentes.push('trecho');
+      const vinculoEstrutural =
+        typeof item.secao === 'string' &&
+        secoesTexto.includes(item.secao) &&
+        Number.isInteger(item.indiceParagrafo) &&
+        item.indiceParagrafo >= 0;
+      const vinculoLegado = typeof item.paragrafo === 'string' && item.paragrafo.trim().length > 0;
+      if (!vinculoEstrutural && !vinculoLegado) camposAusentes.push('vínculo secao/indiceParagrafo ou paragrafo');
+      if (camposAusentes.length) invalidas.push(indice + ' (' + camposAusentes.join(', ') + ')');
+    });
+    if (invalidas.length) problemas.push('evidencias inválidas nos itens: ' + invalidas.slice(0, 8).join('; '));
+  }
+
+  for (const chave of auxiliaresOpcionais) {
+    if (dados[chave] !== undefined &&
+        (!Array.isArray(dados[chave]) || !dados[chave].every(item => typeof item === 'string'))) {
+      problemas.push(chave + ': se presente, deve ser um array de textos');
+    }
+  }
+  return problemas;
+}
+
+function validarSecoes(dados) {
+  return diagnosticarSecoes(dados).length === 0;
 }
 
 function contarPalavrasSecoes(secoes) {
@@ -958,10 +981,12 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
       prompt,
       '',
       'CORREÇÃO OBRIGATÓRIA DO JSON INCOMPLETO:',
-      'A resposta anterior contém conteúdo útil, mas não atende ao esquema obrigatório. Reentregue um único JSON válido com EXATAMENTE estas dez chaves: introducao, problemaPesquisa, objetivos, fundamentacaoTeorica, metodologia, discussao, conclusao, limitacoes, verificacoes e evidencias.',
+      'A resposta anterior contém conteúdo útil, mas não atende ao esquema obrigatório. Reentregue um único JSON válido com as oito chaves obrigatórias: introducao, problemaPesquisa, objetivos, fundamentacaoTeorica, metodologia, discussao, conclusao e evidencias. limitacoes e verificacoes são opcionais e só devem ser incluídas se forem arrays de textos.',
       'Cada chave de seção deve conter um array não vazio de strings substantivas. Nenhuma seção pode faltar ou ficar vazia. Cada parágrafo textual deve ter pelo menos 20 caracteres.',
       'A chave evidencias deve ser um array não vazio. Para cada marcador [F#] em cada parágrafo citado, inclua fonteId, secao com o nome exato da chave e indiceParagrafo ZERO-BASED dentro do array da seção, além de trecho literal de 3 a 25 palavras copiado da fonte correspondente.',
       'Não inclua chaves extras, comentários, markdown, blocos de código ou texto antes/depois do JSON. Não invente fontes, trechos, resultados ou dados ausentes. Se uma afirmação não puder ser sustentada, transforme-a em limitação e remova seu marcador.',
+      'MOTIVOS EXATOS DA REPROVAÇÃO ESTRUTURAL:',
+      diagnosticarSecoes(parsed).join('; '),
       'RESPOSTA ANTERIOR A SER REPARADA:',
       JSON.stringify(parsed),
       'FONTES ORIGINAIS DISPONÍVEIS:',
@@ -981,7 +1006,13 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
       throw new Error('A IA não conseguiu reparar o JSON acadêmico. Nenhum documento foi liberado.');
     }
     if (!validarSecoes(parsed)) {
-      throw new Error('A IA retornou uma estrutura incompleta mesmo após a tentativa de reparação. Nenhum documento será apresentado como concluído.');
+      const problemas = diagnosticarSecoes(parsed);
+      console.error('❌ Estrutura JSON rejeitada após reparação:', {
+        problemas,
+        finishReason: respostaReparada?.finishReason || null,
+        completionTokens: respostaReparada?.usage?.completion_tokens ?? null
+      });
+      throw new Error('A IA retornou uma estrutura incompleta mesmo após a tentativa de reparação. Motivos: ' + problemas.join('; ') + '. Nenhum documento será apresentado como concluído.');
     }
   }
 
@@ -1292,6 +1323,7 @@ module.exports = {
   validarVinculoDeEvidencias,
   validarEvidenciasTextuais,
   validarSecoes,
+  diagnosticarSecoes,
   contarPalavrasSecoes,
   verificarSustentacaoSemantica,
   substituirMarcadores,
