@@ -4,7 +4,7 @@ const { validarSecoes, diagnosticarSecoes, validarEvidenciasTextuais } = require
 
 function estruturaValida() {
   return {
-    introducao: ['Introdução com conteúdo acadêmico suficiente para validação.'],
+    introducao: ['Introdução com conteúdo acadêmico suficiente para validação. [F1]'],
     problemaPesquisa: ['Pergunta de pesquisa claramente delimitada para este estudo.'],
     objetivos: ['Objetivo geral e específicos descritos de forma clara.'],
     fundamentacaoTeorica: ['Fundamentação teórica com desenvolvimento conceitual suficiente.'],
@@ -24,6 +24,20 @@ test('aceita a estrutura mínima com metadados auxiliares opcionais ausentes', (
   const dados = estruturaValida();
   assert.equal(validarSecoes(dados), true);
   assert.deepEqual(diagnosticarSecoes(dados), []);
+});
+
+test('rejeita evidência cuja fonte não aparece no parágrafo indicado', () => {
+  const dados = estruturaValida();
+  dados.introducao = ['Introdução acadêmica sem marcador de fonte no texto.'];
+  assert.equal(validarSecoes(dados), false);
+  assert.match(diagnosticarSecoes(dados).join(' '), /não corresponde a um marcador/);
+});
+
+test('rejeita marcador de fonte sem registro de evidência correspondente', () => {
+  const dados = estruturaValida();
+  dados.evidencias = [];
+  assert.equal(validarSecoes(dados), false);
+  assert.match(diagnosticarSecoes(dados).join(' '), /evidencias/);
 });
 
 test('rejeita evidência sem trecho literal e informa o campo ausente', () => {
