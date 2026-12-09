@@ -391,7 +391,14 @@ function resolverParagrafoEvidencia(paragrafoInformado, fonteId, paragrafosComCi
     let intersecao = 0;
     for (const token of conjuntoInformado) if (conjuntoCandidato.has(token)) intersecao += 1;
     const similaridade = (2 * intersecao) / (conjuntoInformado.size + conjuntoCandidato.size);
-    if (similaridade >= 0.84) candidatos.push({ chave, registro, similaridade });
+    // Métrica de contenção: tolera que o modelo copie apenas parte do
+    // parágrafo, sem penalizar a diferença de comprimento. Continua exigindo
+    // correspondência forte e uma única candidata claramente superior.
+    const sobreposicao = Math.min(
+      conjuntoInformado.size,
+      conjuntoCandidato.size
+    ) ? intersecao / Math.min(conjuntoInformado.size, conjuntoCandidato.size) : 0;
+    if (sobreposicao >= 0.82) candidatos.push({ chave, registro, similaridade: sobreposicao });
   }
   candidatos.sort((a, b) => b.similaridade - a.similaridade);
   if (!candidatos.length) return null;
@@ -471,7 +478,9 @@ function validarEvidenciasTextuais(dados, fontes) {
           evidencia.indiceParagrafo >= 0 &&
           paragrafoIndexado.match(/\[F\d+\]/g)?.includes(marcadorEsperado)) {
         const chaveIndexada = chaveParagrafoFonte(paragrafoIndexado, fonteId);
-        if (paragrafosComCitacao.has(chaveIndexada)) {
+        const textoParagrafoConfere = typeof evidencia.paragrafo !== 'string' ||
+          normalizarParagrafoEvidencia(evidencia.paragrafo) === normalizarParagrafoEvidencia(paragrafoIndexado);
+        if (paragrafosComCitacao.has(chaveIndexada) && textoParagrafoConfere) {
           correspondencia = { chave: chaveIndexada, registro: paragrafosComCitacao.get(chaveIndexada) };
         }
       }
