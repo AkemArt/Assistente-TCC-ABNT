@@ -263,8 +263,11 @@ function validarVinculoDeEvidencias(dados, fontes) {
     'introducao', 'problemaPesquisa', 'objetivos',
     'fundamentacaoTeorica', 'metodologia', 'discussao', 'conclusao'
   ];
+  // A conclusão pode sintetizar objetivo, percurso e limitações já discutidos
+  // sem introduzir uma nova afirmação empírica. Afirmações factuais novas
+  // continuam obrigadas a usar [F#] e a passar pela auditoria de evidências.
   const secoesQueExigemCitacao = new Set([
-    'introducao', 'fundamentacaoTeorica', 'discussao', 'conclusao'
+    'introducao', 'fundamentacaoTeorica', 'discussao'
   ]);
 
   for (const secao of secoesTextuais) {
@@ -901,6 +904,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
     '6. Não invente citações diretas, páginas, DOI, autores, datas ou títulos. Não classifique uma fonte como revisada por pares sem comprovação específica.',
     '7. Faça síntese crítica: aproxime e contraste achados quando o texto integral ou os resumos efetivamente disponibilizados permitirem; não faça uma lista mecânica de artigos.',
     '8. Desenvolva o raciocínio a partir do recorte real do tema. Explique conceitos específicos e relações entre variáveis somente quando houver base nas fontes.',
+    '8A. Na conclusão, sintetize diretamente o objetivo, a resposta possível à pergunta e as limitações já apresentadas, sem introduzir novos dados, resultados ou afirmações empíricas. A síntese final não precisa repetir marcadores [F#]; qualquer afirmação factual nova ou específica deve conter [F#] e ter evidência literal correspondente.',
     '9. Não invente metodologia já executada. Apresente uma proposta metodológica compatível com o objetivo e sinalize o que o estudante precisa decidir.',
     '9A. O estudante informou o objetivo, mas não forneceu um problema de pesquisa separado. Apresente a pergunta de pesquisa como proposta preliminar derivada do tema e do objetivo, identificando-a expressamente como sugestão a ser validada com o orientador.',
     '10. Não use parágrafos genéricos sobre a importância da tecnologia, sociedade ou atualidade se não forem pertinentes ao tema.',
