@@ -305,6 +305,13 @@ function validarVinculoDeEvidencias(dados, fontes) {
 
 function normalizarParaComparacao(texto) {
   return String(texto || '')
+    // NFKC recompõe ligaturas comuns em PDFs (ex.: ﬁ -> fi) e uniformiza
+    // caracteres de compatibilidade antes de remover acentos.
+    .normalize('NFKC')
+    // Extratores de PDF podem quebrar uma palavra com hífen no fim da linha.
+    // Recompõe somente a quebra tipográfica; não remove hífens internos.
+    .replace(/[-\u2010\u2011]\s*(?:\r\n|\r|\n)\s*(?=[\p{L}\p{N}])/gu, '')
+    .replace(/\u00ad/gu, '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
@@ -520,7 +527,9 @@ function validarEvidenciasTextuais(dados, fontes) {
     if (quantidadePalavrasTrecho < 3 || trechoNormalizado.length < 15) {
       throw new Error('O trecho literal é curto demais para identificar a evidência. Use uma passagem contínua de 3 a 25 palavras.');
     }
-    if (!textoNormalizado.includes(trechoNormalizado)) {
+    // Compara sequências completas de palavras: evita aceitar um excerto
+    // apenas porque aparece como parte de uma palavra maior.
+    if (!(' ' + textoNormalizado + ' ').includes(' ' + trechoNormalizado + ' ')) {
       throw new Error('O trecho atribuído à fonte ' + fonteId + ' não foi localizado no texto recuperado. A afirmação foi bloqueada.');
     }
     if (evidenciasValidadas.has(chave)) {
@@ -532,7 +541,17 @@ function validarEvidenciasTextuais(dados, fontes) {
       if (trechoAnterior === trechoNormalizado) continue;
       throw new Error('Há evidências duplicadas e divergentes para a mesma afirmação e fonte.');
     }
-    const indiceTrecho = textoBase.toLowerCase().indexOf(trechoLiteral.toLowerCase());
+    let indiceTrecho = textoBase.toLowerCase().indexOf(trechoLiteral.toLowerCase());
+    if (indiceTrecho < 0) {
+      // Se a correspondência dependeu de normalização de PDF, estima a posição
+      // equivalente no texto original para enviar contexto próximo à auditoria.
+      const indiceNormalizado = textoNormalizado.indexOf(trechoNormalizado);
+      if (indiceNormalizado >= 0) {
+        indiceTrecho = Math.round(
+          indiceNormalizado * textoBase.length / Math.max(1, textoNormalizado.length)
+        );
+      }
+    }
     const inicioContexto = indiceTrecho >= 0 ? Math.max(0, indiceTrecho - 3500) : 0;
     const fimContexto = indiceTrecho >= 0
       ? Math.min(textoBase.length, indiceTrecho + trechoLiteral.length + 4500)
