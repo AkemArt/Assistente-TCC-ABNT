@@ -1040,6 +1040,18 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
 
       if (falhaDeIndiceEvidencia && tentativa < maxTentativasCorrecaoEvidencia) {
         await onProgress(76, 'Ajustando a correspondência entre citações e índices dos parágrafos, sem alterar fontes ou trechos literais...');
+        const mapaParagrafosCitados = [
+          'MAPA CANÔNICO DOS PARÁGRAFOS CITADOS (extraído diretamente do JSON; estes índices são a referência verdadeira):',
+          ...['introducao', 'problemaPesquisa', 'objetivos', 'fundamentacaoTeorica', 'metodologia', 'discussao', 'conclusao']
+            .flatMap(secao => (Array.isArray(parsed[secao]) ? parsed[secao] : [])
+              .map((paragrafo, indiceParagrafo) => {
+                const marcadores = String(paragrafo || '').match(/\\[F\\d+\\]/g) || [];
+                return marcadores.length
+                  ? JSON.stringify({ secao, indiceParagrafo, marcadores, paragrafo: String(paragrafo) })
+                  : null;
+              })
+              .filter(Boolean))
+        ].join('\\n');
         const promptCorrecaoEstrutural = [
           prompt,
           '',
@@ -1050,7 +1062,9 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
           'O campo fonteId deve corresponder exatamente ao marcador [F#] daquele parágrafo. O campo trecho deve ser copiado literalmente da fonte indicada, sem alterar palavras, e conter no mínimo 3 e no máximo 25 palavras. Conte as palavras antes de responder.',
           'Se o trecho original tiver mais de 25 palavras, selecione uma frase contínua menor, de 3 a 25 palavras, que apareça exatamente no texto da mesma fonte e sustente a afirmação. Nunca invente, parafraseie ou misture trechos.',
           'Não invente índices, não use índices globais, não copie índice de outra seção e não associe um trecho a uma afirmação diferente.',
+          'Use obrigatoriamente o MAPA CANÔNICO abaixo para copiar secao, indiceParagrafo e marcadores. Não recalcule nem estime os índices. O campo paragrafo deve corresponder ao texto do item indicado.',
           'Se não houver trecho literal de 3 a 25 palavras que sustente diretamente o parágrafo, remova o marcador e transforme a afirmação em limitação ou questão em aberto.',
+          mapaParagrafosCitados,
           'JSON ANTERIOR PARA CORREÇÃO:',
           JSON.stringify(parsed),
           'FONTES E TRECHOS DISPONÍVEIS:',
