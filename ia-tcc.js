@@ -638,6 +638,9 @@ async function verificarSustentacaoSemantica(ai, evidencias) {
 }
 
 function validarSecoes(dados) {
+  // Somente estas oito estruturas são consumidas na redação, auditoria e montagem
+  // do documento. "limitacoes" e "verificacoes" são campos auxiliares opcionais;
+  // alguns modelos gratuitos omitem esses metadados apesar de entregar o conteúdo.
   const obrigatorias = [
     'introducao',
     'problemaPesquisa',
@@ -646,37 +649,46 @@ function validarSecoes(dados) {
     'metodologia',
     'discussao',
     'conclusao',
-    'limitacoes',
-    'verificacoes',
     'evidencias'
   ];
+  const auxiliaresOpcionais = ['limitacoes', 'verificacoes'];
+  const permitidas = new Set([...obrigatorias, ...auxiliaresOpcionais]);
   if (!dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
   const chaves = Object.keys(dados);
-  if (chaves.length !== obrigatorias.length || !obrigatorias.every(chave => chaves.includes(chave))) return false;
-  return obrigatorias.every(chave => {
-    if (!Array.isArray(dados[chave]) || !dados[chave].length) return false;
-    if (chave === 'evidencias') {
-      const secoesPermitidas = new Set([
-        'introducao', 'problemaPesquisa', 'objetivos',
-        'fundamentacaoTeorica', 'metodologia', 'discussao', 'conclusao'
-      ]);
-      return dados[chave].every(item => {
-        if (!item || typeof item.fonteId !== 'string' || typeof item.trecho !== 'string') {
-          return false;
-        }
-        const vinculoEstrutural =
-          typeof item.secao === 'string' &&
-          secoesPermitidas.has(item.secao) &&
-          Number.isInteger(item.indiceParagrafo) &&
-          item.indiceParagrafo >= 0;
-        const vinculoLegado = typeof item.paragrafo === 'string';
-        return vinculoEstrutural || vinculoLegado;
-      });
-    }
-    return dados[chave].every(paragrafo =>
+  if (!obrigatorias.every(chave => chaves.includes(chave))) return false;
+  if (chaves.some(chave => !permitidas.has(chave))) return false;
+
+  const secoesTexto = obrigatorias.filter(chave => chave !== 'evidencias');
+  const secoesValidas = secoesTexto.every(chave =>
+    Array.isArray(dados[chave]) &&
+    dados[chave].length > 0 &&
+    dados[chave].every(paragrafo =>
       typeof paragrafo === 'string' && paragrafo.trim().length >= 20
-    );
+    )
+  );
+  if (!secoesValidas) return false;
+
+  if (!Array.isArray(dados.evidencias) || !dados.evidencias.length) return false;
+  const secoesPermitidas = new Set(secoesTexto);
+  const evidenciasValidas = dados.evidencias.every(item => {
+    if (!item || typeof item.fonteId !== 'string' || typeof item.trecho !== 'string') {
+      return false;
+    }
+    const vinculoEstrutural =
+      typeof item.secao === 'string' &&
+      secoesPermitidas.has(item.secao) &&
+      Number.isInteger(item.indiceParagrafo) &&
+      item.indiceParagrafo >= 0;
+    const vinculoLegado = typeof item.paragrafo === 'string';
+    return vinculoEstrutural || vinculoLegado;
   });
+  if (!evidenciasValidas) return false;
+
+  return auxiliaresOpcionais.every(chave =>
+    dados[chave] === undefined ||
+    (Array.isArray(dados[chave]) &&
+      dados[chave].every(item => typeof item === 'string'))
+  );
 }
 
 function contarPalavrasSecoes(secoes) {
