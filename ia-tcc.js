@@ -1060,6 +1060,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
   }
 
   const ai = apiKey ? criarClienteGemini(apiKey) : null;
+  const maxOutputTokens = Number(pageCount) <= 2 ? 8192 : Number(pageCount) <= 10 ? 16384 : 32768;
   const fontesComResumo = fontes.filter(f => f.resumo && f.resumo.trim());
   const fontesText = fontes.map(fonte => {
     return [
@@ -1132,7 +1133,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
     config: {
       responseMimeType: 'application/json',
       temperature: 0.35,
-      maxOutputTokens: 32768
+      maxOutputTokens
     }
   }, 'redação acadêmica do TCC');
 
@@ -1159,7 +1160,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
       config: {
         responseMimeType: 'application/json',
         temperature: 0,
-        maxOutputTokens: 32768
+        maxOutputTokens
       }
     }, 'reparação da estrutura JSON do TCC');
     try {
@@ -1182,7 +1183,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
   let evidencias;
   let fontesCitadas;
   let auditoriaEvidencias;
-  const maxTentativasCorrecaoEvidencia = 4;
+  const maxTentativasCorrecaoEvidencia = Number(pageCount) <= 2 ? 2 : 4;
 
   for (let tentativa = 0; tentativa <= maxTentativasCorrecaoEvidencia; tentativa += 1) {
     try {
@@ -1231,7 +1232,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
         config: {
           responseMimeType: 'application/json',
           temperature: 0.15,
-          maxOutputTokens: 32768
+          maxOutputTokens
         }
       }, 'correção de afirmações sem sustentação científica');
       parsed = JSON.parse(limparJson(respostaCorrecao && respostaCorrecao.text));
@@ -1280,7 +1281,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
           config: {
             responseMimeType: 'application/json',
             temperature: 0,
-            maxOutputTokens: 32768
+            maxOutputTokens
           }
         }, 'correção estrutural dos vínculos de evidência');
         const respostaEstruturalParsed = JSON.parse(limparJson(respostaEstrutural && respostaEstrutural.text));
