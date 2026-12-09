@@ -398,6 +398,10 @@ function getSlashCommands() {
       .setDescription('Iniciar um novo projeto de TCC (Word + PowerPoint)'),
 
     new SlashCommandBuilder()
+      .setName('iniciar_tcc_testes')
+      .setDescription('TESTES: iniciar um projeto de TCC no ambiente de testes'),
+
+    new SlashCommandBuilder()
       .setName('meus_tccs')
       .setDescription('Listar seus projetos acadêmicos'),
 
@@ -1653,7 +1657,7 @@ client.on(Events.InteractionCreate, async interaction => {
     }
   }
 
-  if (interaction.commandName === 'iniciar_tcc') {
+  if (['iniciar_tcc', 'iniciar_tcc_testes'].includes(interaction.commandName)) {
     const allowed = await ensureAuthenticated(interaction);
     if (!allowed) return;
 
