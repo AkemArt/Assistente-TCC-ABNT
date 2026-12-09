@@ -296,3 +296,22 @@ test('não aceita excerto encontrado somente dentro de uma palavra maior', () =>
     /não foi localizado no texto recuperado/
   );
 });
+
+
+test('recupera globalmente uma cópia textual única quando o modelo informa a seção errada', () => {
+  const paragrafo = 'A inteligência artificial generativa pode apoiar atividades de aprendizagem no ensino superior, desde que exista orientação pedagógica e avaliação crítica. [F1]';
+  const resultado = validarEvidenciasTextuais({
+    ...dadosBase({ introducao: [], evidencias: [{
+      secao: 'introducao',
+      indiceParagrafo: 0,
+      fonteId: 'F1',
+      paragrafo: 'A inteligência artificial generativa pode apoiar atividades de aprendizagem no ensino superior com orientação pedagógica e avaliação crítica',
+      trecho: 'pode apoiar atividades de aprendizagem no ensino superior'
+    }]}),
+    fundamentacaoTeorica: [paragrafo]
+  }, [fonte]);
+
+  assert.equal(resultado.length, 1);
+  assert.equal(resultado[0].paragrafo, paragrafo);
+  assert.equal(resultado[0].secao, 'fundamentacaoTeorica');
+});
