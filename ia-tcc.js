@@ -373,36 +373,34 @@ function limitarTrechoLiteral(trecho, limitePalavras = 25) {
   return texto.slice(0, fim).trim();
 }
 
-function resolverParagrafoEvidencia(paragrafoInformado, fonteId, paragrafosComCitacao) {
+function resolverParagrafoEvidencia(paragrafoInformado, fonteId, paragrafosComCitacao, secaoPreferida = null) {
   const chaveExata = chaveParagrafoFonte(paragrafoInformado, fonteId);
-  if (paragrafosComCitacao.has(chaveExata)) return { chave: chaveExata, registro: paragrafosComCitacao.get(chaveExata) };
+  if (paragrafosComCitacao.has(chaveExata)) {
+    return { chave: chaveExata, registro: paragrafosComCitacao.get(chaveExata) };
+  }
 
-  // Recuperação conservadora para pequenas omissões de cópia feitas pelo modelo.
-  // Aceita apenas uma correspondência forte e claramente superior às demais, sempre dentro da mesma fonte; a auditoria semântica posterior continua obrigatória.
-  const tokensInformados = normalizarParagrafoEvidencia(paragrafoInformado).split(' ').filter(Boolean);
-  if (tokensInformados.length < 8) return null;
+  const tokensInformados = normalizarParagrafoEvidencia(paragrafoInformado)
+    .split(' ').filter(token => token.length >= 3);
+  if (tokensInformados.length < 5) return null;
   const conjuntoInformado = new Set(tokensInformados);
   const candidatos = [];
   for (const [chave, registro] of paragrafosComCitacao) {
     if (registro.fonteId !== fonteId) continue;
-    const tokensCandidato = normalizarParagrafoEvidencia(registro.paragrafo).split(' ').filter(Boolean);
-    const conjuntoCandidato = new Set(tokensCandidato);
-    if (conjuntoCandidato.size < 8) continue;
+    if (secaoPreferida && registro.secao !== secaoPreferida) continue;
+    const conjuntoCandidato = new Set(
+      normalizarParagrafoEvidencia(registro.paragrafo).split(' ').filter(token => token.length >= 3)
+    );
+    if (conjuntoCandidato.size < 5) continue;
     let intersecao = 0;
     for (const token of conjuntoInformado) if (conjuntoCandidato.has(token)) intersecao += 1;
-    const similaridade = (2 * intersecao) / (conjuntoInformado.size + conjuntoCandidato.size);
-    // Métrica de contenção: tolera que o modelo copie apenas parte do
-    // parágrafo, sem penalizar a diferença de comprimento. Continua exigindo
-    // correspondência forte e uma única candidata claramente superior.
-    const sobreposicao = Math.min(
-      conjuntoInformado.size,
-      conjuntoCandidato.size
-    ) ? intersecao / Math.min(conjuntoInformado.size, conjuntoCandidato.size) : 0;
-    if (sobreposicao >= 0.82) candidatos.push({ chave, registro, similaridade: sobreposicao });
+    // Contenção: a cópia do modelo pode ser parcial, portanto a diferença
+    // de comprimento não deve reduzir a pontuação de uma correspondência.
+    const similaridade = intersecao / Math.min(conjuntoInformado.size, conjuntoCandidato.size);
+    if (similaridade >= 0.65) candidatos.push({ chave, registro, similaridade });
   }
   candidatos.sort((a, b) => b.similaridade - a.similaridade);
   if (!candidatos.length) return null;
-  if (candidatos.length > 1 && candidatos[0].similaridade - candidatos[1].similaridade < 0.12) return null;
+  if (candidatos.length > 1 && candidatos[0].similaridade - candidatos[1].similaridade < 0.15) return null;
   return { chave: candidatos[0].chave, registro: candidatos[0].registro };
 }
 
@@ -515,7 +513,7 @@ function validarEvidenciasTextuais(dados, fontes) {
       secoes.includes(evidencia.secao) &&
       Number.isInteger(evidencia.indiceParagrafo);
     if (!correspondencia && possuiIndiceEstrutural && typeof evidencia.paragrafo === 'string') {
-      correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, fonteId, paragrafosComCitacao);
+      correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, fonteId, paragrafosComCitacao, evidencia.secao);
     }
     // Compatibilidade com modelos que omitem os campos estruturais:
     // só recupera automaticamente se existir exatamente um parágrafo ainda
