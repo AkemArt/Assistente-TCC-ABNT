@@ -586,7 +586,7 @@ async function processarProximaGeracaoDaFila() {
       const tentativa = Number(item.attempts || 1);
       const cotaEsgotada = /RESOURCE_EXHAUSTED|You exceeded your current quota|check your plan and billing|quota exceeded|insufficient quota|billing details/i.test(mensagemErro);
       const erroTemporario = cotaEsgotada ||
-        /\b429\b|\b500\b|\b502\b|\b503\b|\b504\b|UNAVAILABLE|INTERNAL|overloaded|temporarily unavailable|timeout|ECONNRESET|ETIMEDOUT|trecho atribuído à fonte .* não foi localizado|trecho literal/i.test(mensagemErro);
+        /\\b429\\b|\\b500\\b|\\b502\\b|\\b503\\b|\\b504\\b|UNAVAILABLE|INTERNAL|overloaded|temporarily unavailable|timeout|ECONNRESET|ETIMEDOUT/i.test(mensagemErro)
       if (erroTemporario && tentativa < 8) {
         // Sobrecarga 503/UNAVAILABLE costuma ser transitória: começa em 2 min
         // e aumenta progressivamente até 30 min. Cota da conta mantém espera maior.
