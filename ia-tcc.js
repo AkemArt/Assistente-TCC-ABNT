@@ -761,6 +761,17 @@ function diagnosticarSecoes(dados) {
         }
       });
     }
+    // Mapa canônico reutilizado pela validação textual. A validação estrutural
+    // deve aceitar a mesma recuperação conservadora já usada por
+    // validarEvidenciasTextuais: mesma fonte, correspondência única e alta
+    // similaridade do parágrafo. Isso corrige divergências de cópia/índice
+    // sem criar evidências nem alterar trechos literais.
+    const paragrafosCanonicos = new Map();
+    for (const registro of marcadoresPorParagrafo.values()) {
+      const chave = chaveParagrafoFonte(registro.paragrafo, registro.fonteId);
+      paragrafosCanonicos.set(chave, registro);
+    }
+
     const paresComEvidencia = new Set();
     dados.evidencias.forEach((item, indice) => {
       if (!item || typeof item !== 'object' || Array.isArray(item)) {
@@ -808,6 +819,19 @@ function diagnosticarSecoes(dados) {
           chaveCorrespondente = candidatos[0][0];
         } else if (candidatos.length > 1) {
           invalidas.push(indice + ' (cópia textual ambígua: mais de um parágrafo com o mesmo marcador)');
+        } else {
+          // Recuperação aproximada somente quando há um único candidato claro
+          // para a mesma fonte. Nunca associa evidência apenas pelo fonteId.
+          const recuperado = resolverParagrafoEvidencia(
+            item.paragrafo,
+            fonteId,
+            paragrafosCanonicos,
+            local ? local.secao : null
+          ) || resolverParagrafoEvidencia(item.paragrafo, fonteId, paragrafosCanonicos);
+          if (recuperado) {
+            const registro = recuperado.registro;
+            chaveCorrespondente = registro.secao + ':' + registro.indiceParagrafo + ':' + fonteId;
+          }
         }
       }
 
