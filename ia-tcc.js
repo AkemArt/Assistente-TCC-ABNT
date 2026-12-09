@@ -977,7 +977,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
   let evidencias;
   let fontesCitadas;
   let auditoriaEvidencias;
-  const maxTentativasCorrecaoEvidencia = 2;
+  const maxTentativasCorrecaoEvidencia = 4;
 
   for (let tentativa = 0; tentativa <= maxTentativasCorrecaoEvidencia; tentativa += 1) {
     try {
