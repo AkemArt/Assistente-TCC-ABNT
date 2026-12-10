@@ -30,7 +30,7 @@ test('rejeita evidência cuja fonte não aparece no parágrafo indicado', () => 
   const dados = estruturaValida();
   dados.introducao = ['Introdução acadêmica sem marcador de fonte no texto.'];
   assert.equal(validarSecoes(dados), false);
-  assert.match(diagnosticarSecoes(dados).join(' '), /não corresponde a um marcador/);
+  assert.match(diagnosticarSecoes(dados).join(' '), /não corresponde de forma única a um parágrafo com o mesmo marcador/);
 });
 
 test('rejeita marcador de fonte sem registro de evidência correspondente', () => {
@@ -107,6 +107,6 @@ test('continua rejeitando trechos que não existem no texto da fonte', () => {
 
   assert.throws(
     () => validarEvidenciasTextuais(dados, fontes),
-    /não foi localizado no texto recuperado/
+    /não foi localizado e não existe excerto literal suficientemente relacionado/
   );
 });
