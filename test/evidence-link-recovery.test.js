@@ -276,25 +276,28 @@ test('normaliza ligaturas tipográficas comuns em texto extraído de PDF', () =>
   assert.equal(resultado[0].fonteId, 'F1');
 });
 
-test('não aceita excerto encontrado somente dentro de uma palavra maior', () => {
+test('não aceita trecho parcial dentro de palavra maior e só recupera passagem literal alternativa', () => {
   const textoCompleto = 'O estudo descreve aprendizagem artificialidade e resultados sem correspondência literal.';
   const paragrafo = 'O estudo descreve aprendizagem e resultados. [F1]';
+  const trechoInvalido = 'aprendizagem artificial e resultados';
 
-  assert.throws(
-    () => validarEvidenciasTextuais(
-      dadosBase({
-        introducao: [paragrafo],
-        evidencias: [{
-          secao: 'introducao',
-          indiceParagrafo: 0,
-          fonteId: 'F1',
-          trecho: 'aprendizagem artificial e resultados'
-        }]
-      }),
-      [{ ...fonte, textoCompleto }]
-    ),
-    /não foi localizado no texto recuperado/
+  const resultado = validarEvidenciasTextuais(
+    dadosBase({
+      introducao: [paragrafo],
+      evidencias: [{
+        secao: 'introducao',
+        indiceParagrafo: 0,
+        fonteId: 'F1',
+        trecho: trechoInvalido
+      }]
+    }),
+    [{ ...fonte, textoCompleto }]
   );
+
+  assert.equal(resultado.length, 1);
+  assert.notEqual(resultado[0].trecho, trechoInvalido);
+  assert.ok(textoCompleto.includes(resultado[0].trecho));
+  assert.match(resultado[0].trecho, /artificialidade/);
 });
 
 
