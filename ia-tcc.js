@@ -256,6 +256,45 @@ function limparJson(texto) {
     .trim();
 }
 
+async function repararJsonMalformado(ai, respostaOriginal, fontesText, maxOutputTokens, etapa) {
+  const conteudoOriginal = String(respostaOriginal || '').trim();
+  if (!conteudoOriginal) throw new Error('A resposta da IA veio vazia em ' + etapa + '.');
+
+  console.warn('⚠️ JSON inválido em ' + etapa + '; solicitando reconstrução estruturada sem alterar os dados das fontes.');
+  const reparo = await gerarConteudoGeminiComRetry(ai, {
+    contents: [
+      'Reconstrua o conteúdo abaixo como um único objeto JSON válido, completo e compatível com o formato solicitado.',
+      'A resposta anterior pode ter sido truncada ou conter aspas/quebras de linha inválidas. Corrija a sintaxe JSON, escape corretamente caracteres de string e complete somente conteúdo que esteja explicitamente sustentado pelo material fornecido.',
+      'Não invente autores, resultados, dados, citações, trechos literais, referências ou identificadores. Preserve os marcadores [F#] e reconstrua o array evidencias somente com os dados existentes e os textos das fontes.',
+      'Se o conteúdo não puder ser completado com segurança, retorne um JSON válido com as seções textuais disponíveis, inclua limitacoes explicando o que faltou e não crie evidências ausentes.',
+      'Responda somente JSON válido, sem markdown ou explicações.',
+      'RESPOSTA ANTERIOR:',
+      conteudoOriginal,
+      'FONTES ORIGINAIS:',
+      fontesText
+    ].join('\\n'),
+    config: {
+      responseMimeType: 'application/json',
+      temperature: 0,
+      maxOutputTokens
+    }
+  }, 'reparação de JSON malformado: ' + etapa);
+
+  const textoReparado = limparJson(reparo && reparo.text);
+  try {
+    return JSON.parse(textoReparado);
+  } catch (error) {
+    console.error('❌ JSON continuou inválido após reconstrução:', {
+      etapa,
+      finishReason: reparo?.finishReason || null,
+      completionTokens: reparo?.usage?.completion_tokens ?? null,
+      tamanhoResposta: textoReparado.length,
+      erro: error.message
+    });
+    throw new Error('A IA não conseguiu reconstruir um JSON válido em ' + etapa + '. Nenhum documento foi liberado.');
+  }
+}
+
 function validarVinculoDeEvidencias(dados, fontes) {
   const idsValidos = new Set(fontes.map(f => f.idFonte));
   const marcadoresEncontrados = new Set();
@@ -1212,7 +1251,12 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
     }
   }, 'redação acadêmica do TCC');
 
-  let parsed = JSON.parse(limparJson(response && response.text));
+  let parsed;
+  try {
+    parsed = JSON.parse(limparJson(response && response.text));
+  } catch {
+    parsed = await repararJsonMalformado(ai, response && response.text, fontesText, maxOutputTokens, 'redação acadêmica do TCC');
+  }
   if (!validarSecoes(parsed)) {
     await onProgress(64, 'Ajustando o formato da resposta acadêmica para garantir todas as seções e evidências obrigatórias...');
     const promptReparacaoEstrutural = [
@@ -1310,7 +1354,17 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
           maxOutputTokens
         }
       }, 'correção de afirmações sem sustentação científica');
-      parsed = JSON.parse(limparJson(respostaCorrecao && respostaCorrecao.text));
+      try {
+        parsed = JSON.parse(limparJson(respostaCorrecao && respostaCorrecao.text));
+      } catch {
+        parsed = await repararJsonMalformado(
+          ai,
+          respostaCorrecao && respostaCorrecao.text,
+          fontesText,
+          maxOutputTokens,
+          'correção de afirmações sem sustentação científica'
+        );
+      }
       if (!validarSecoes(parsed)) {
         throw new Error('A revisão científica retornou uma estrutura incompleta. Nenhum documento foi liberado.');
       }
