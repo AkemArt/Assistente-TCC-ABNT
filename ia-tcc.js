@@ -1325,48 +1325,128 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
           (maxTentativasCorrecaoEvidencia + 1) + ' versões. Nenhuma afirmação sem apoio foi liberada. Pontos a revisar: ' + resumoFalhas);
       }
 
+      // Corrige somente os parágrafos reprovados. Reescrever o TCC inteiro
+      // produz respostas grandes, sujeitas a truncamento e perda de conteúdo aprovado.
       const feedback = naoSustentadas.map(item => ({
-        fonte: item.evidencia.fonteId,
+        fonteId: item.evidencia.fonteId,
         afirmacao: item.evidencia.paragrafo,
         status: item.status,
-        motivoDaAuditoria: item.justificativa
+        motivoDaAuditoria: item.justificativa,
+        textoDisponivel: item.evidencia.textoFonte
       }));
+
+      const gruposCorrecao = new Map();
+      for (const item of feedback) {
+        const fonteId = item.fonteId;
+        const textoAlvo = normalizarParagrafoEvidencia(item.afirmacao);
+        let localizado = null;
+        for (const secao of ['introducao', 'problemaPesquisa', 'objetivos', 'fundamentacaoTeorica', 'metodologia', 'discussao', 'conclusao']) {
+          const lista = Array.isArray(parsed[secao]) ? parsed[secao] : [];
+          for (let indiceParagrafo = 0; indiceParagrafo < lista.length; indiceParagrafo += 1) {
+            const paragrafo = String(lista[indiceParagrafo] || '');
+            const marcadores = paragrafo.match(/\[F\d+\]/g) || [];
+            if (marcadores.includes('[' + fonteId + ']') &&
+                normalizarParagrafoEvidencia(paragrafo) === textoAlvo) {
+              localizado = { secao, indiceParagrafo, paragrafo };
+              break;
+            }
+          }
+          if (localizado) break;
+        }
+        if (!localizado) {
+          throw new Error('Não foi possível localizar de forma única o parágrafo reprovado para correção pontual. Nenhum documento foi liberado.');
+        }
+        const chave = localizado.secao + ':' + localizado.indiceParagrafo;
+        if (!gruposCorrecao.has(chave)) gruposCorrecao.set(chave, {
+          ...localizado,
+          fontesReprovadas: []
+        });
+        gruposCorrecao.get(chave).fontesReprovadas.push(item);
+      }
+
       const promptCorrecao = [
-        prompt,
-        '',
-        'REVISÃO OBRIGATÓRIA APÓS AUDITORIA DE EVIDÊNCIAS:',
-        'A versão anterior contém afirmações que a auditoria não conseguiu confirmar nas fontes indicadas.',
-        'Reescreva o TCC inteiro no mesmo JSON e mantenha o tema, objetivo, estrutura e extensão aproximada.',
-        'Para cada item abaixo, faça uma destas ações: (a) reformule a afirmação para refletir estritamente o que a fonte realmente informa; (b) use outra fonte já fornecida que sustente diretamente a afirmação; ou (c) retire a afirmação factual e apresente a lacuna como limitação/pergunta em aberto, sem atribuí-la ao estudo.',
-        'Não invente evidências, resultados, autores, estatísticas ou trechos. Não tente contornar a auditoria repetindo a mesma afirmação com outras palavras.',
-        'Recrie o array evidencias para corresponder exatamente aos parágrafos e marcadores [F#] da nova versão, usando trechos literais localizáveis nas fontes fornecidas.',
-        'ITENS REPROVADOS NA AUDITORIA:',
-        JSON.stringify(feedback),
-        'FONTES DISPONÍVEIS E SEUS TEXTOS:',
-        fontesText
-      ].join('\\n');
+        'Você é revisor acadêmico. Corrija SOMENTE os parágrafos abaixo que falharam na auditoria.',
+        'Não reescreva o TCC inteiro. Não altere qualquer seção ou parágrafo que não esteja listado.',
+        'Para cada parágrafo, reformule a afirmação para que seja estritamente sustentada pelo material fornecido; se isso não for possível, transforme-a em limitação explícita, sem alegar resultado não comprovado.',
+        'Preserve exatamente os marcadores [F#] existentes no parágrafo. Não acrescente fontes, autores, resultados, números ou fatos.',
+        'Retorne somente JSON válido no formato: {"correcoes":[{"secao":"introducao","indiceParagrafo":0,"paragrafo":"texto integral revisado mantendo os marcadores [F#]","evidencias":[{"fonteId":"F1","trecho":"trecho literal contínuo de 3 a 25 palavras copiado do material fornecido"}]}]}.',
+        'Inclua uma correção para cada parágrafo listado e uma evidência para cada marcador [F#] desse parágrafo. Se a afirmação não puder ser sustentada, use redação de limitação e não mantenha marcador de fonte como sustentação; nesse caso, informe "sem_evidencias" como array vazio e não invente conteúdo.',
+        'Cada trecho precisa existir literalmente no material da fonte correspondente. A aplicação verificará isso novamente.',
+        'PARÁGRAFOS REPROVADOS E MATERIAL DISPONÍVEL:',
+        JSON.stringify([...gruposCorrecao.values()].map(grupo => ({
+          secao: grupo.secao,
+          indiceParagrafo: grupo.indiceParagrafo,
+          paragrafoOriginal: grupo.paragrafo,
+          auditoria: grupo.fontesReprovadas.map(item => ({
+            fonteId: item.fonteId,
+            status: item.status,
+            motivo: item.motivoDaAuditoria,
+            textoDaFonte: item.textoDisponivel
+          }))
+        })))
+      ].join('\n');
 
       const respostaCorrecao = await gerarConteudoGeminiComRetry(ai, {
         contents: promptCorrecao,
         config: {
           responseMimeType: 'application/json',
-          temperature: 0.15,
-          maxOutputTokens
+          temperature: 0,
+          maxOutputTokens: Math.min(4096, Math.max(1200, gruposCorrecao.size * 900))
         }
-      }, 'correção de afirmações sem sustentação científica');
+      }, 'correção pontual de afirmações sem sustentação científica');
+
+      let correcoesRecebidas;
       try {
-        parsed = JSON.parse(limparJson(respostaCorrecao && respostaCorrecao.text));
+        const objetoCorrecao = JSON.parse(limparJson(respostaCorrecao && respostaCorrecao.text));
+        correcoesRecebidas = objetoCorrecao && objetoCorrecao.correcoes;
       } catch {
-        parsed = await repararJsonMalformado(
-          ai,
-          respostaCorrecao && respostaCorrecao.text,
-          fontesText,
-          maxOutputTokens,
-          'correção de afirmações sem sustentação científica'
-        );
+        throw new Error('A correção pontual das afirmações retornou JSON inválido. Nenhum documento foi liberado.');
+      }
+      if (!Array.isArray(correcoesRecebidas) || correcoesRecebidas.length !== gruposCorrecao.size) {
+        throw new Error('A correção pontual não retornou todos os parágrafos reprovados. Nenhum documento foi liberado.');
+      }
+
+      for (const correcao of correcoesRecebidas) {
+        const chave = String(correcao?.secao || '') + ':' + String(correcao?.indiceParagrafo);
+        const original = gruposCorrecao.get(chave);
+        if (!original || typeof correcao.paragrafo !== 'string' || correcao.paragrafo.trim().length < 20 ||
+            !Array.isArray(correcao.evidencias)) {
+          throw new Error('A correção pontual retornou um parágrafo ou conjunto de evidências inválido. Nenhum documento foi liberado.');
+        }
+        const marcadoresOriginais = [...new Set(original.paragrafo.match(/\[F\d+\]/g) || [])].sort();
+        const marcadoresNovos = [...new Set(correcao.paragrafo.match(/\[F\d+\]/g) || [])].sort();
+        if (JSON.stringify(marcadoresOriginais) !== JSON.stringify(marcadoresNovos)) {
+          throw new Error('A correção tentou alterar os vínculos de fontes do parágrafo. Nenhum documento foi liberado.');
+        }
+        const fontesInformadas = [...new Set(correcao.evidencias.map(item => String(item?.fonteId || '')))].sort();
+        const fontesEsperadas = marcadoresNovos.map(marcador => 'F' + Number(marcador.match(/\d+/)[0])).sort();
+        if (JSON.stringify(fontesInformadas) !== JSON.stringify(fontesEsperadas)) {
+          throw new Error('A correção não preservou uma evidência para cada fonte citada. Nenhum documento foi liberado.');
+        }
+
+        parsed[correcao.secao][correcao.indiceParagrafo] = correcao.paragrafo;
+        parsed.evidencias = parsed.evidencias.filter(item => {
+          if (item?.secao === correcao.secao && Number(item?.indiceParagrafo) === correcao.indiceParagrafo) return false;
+          if (item?.idParagrafo === chave) return false;
+          return normalizarParagrafoEvidencia(item?.paragrafo) !== normalizarParagrafoEvidencia(original.paragrafo);
+        });
+        for (const evidencia of correcao.evidencias) {
+          if (typeof evidencia?.trecho !== 'string' || contarPalavrasTexto(evidencia.trecho) < 3 ||
+              contarPalavrasTexto(evidencia.trecho) > 25) {
+            throw new Error('A correção retornou trecho literal fora do limite permitido. Nenhum documento foi liberado.');
+          }
+          parsed.evidencias.push({
+            idParagrafo: chave,
+            secao: correcao.secao,
+            indiceParagrafo: correcao.indiceParagrafo,
+            fonteId: evidencia.fonteId,
+            paragrafo: correcao.paragrafo.replace(/\[F\d+\]/g, '').trim(),
+            trecho: evidencia.trecho
+          });
+        }
       }
       if (!validarSecoes(parsed)) {
-        throw new Error('A revisão científica retornou uma estrutura incompleta. Nenhum documento foi liberado.');
+        throw new Error('A correção pontual não passou pela validação estrutural. Nenhum documento foi liberado.');
       }
     } catch (error) {
       const mensagemErro = String(error && error.message || error);
