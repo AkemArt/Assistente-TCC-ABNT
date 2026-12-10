@@ -293,7 +293,7 @@ test('rejeita trecho de evidência que não existe no texto recuperado', () => {
 
 test('valida a estrutura acadêmica e calcula a extensão das seções principais', () => {
   const dados = {
-    introducao: ['Introdução suficientemente detalhada para teste.'],
+    introducao: ['Introdução suficientemente detalhada para teste e vinculada à fonte [F1].'],
     problemaPesquisa: ['Problema de pesquisa suficientemente detalhado.'],
     objetivos: ['Objetivo geral suficientemente detalhado.'],
     fundamentacaoTeorica: ['Fundamentação suficientemente detalhada.'],
@@ -302,7 +302,12 @@ test('valida a estrutura acadêmica e calcula a extensão das seções principai
     conclusao: ['Conclusão suficientemente detalhada.'],
     limitacoes: ['Limitação suficientemente detalhada.'],
     verificacoes: ['Verificação suficientemente detalhada.'],
-    evidencias: [{ paragrafo: 'Parágrafo', fonteId: 'F1', trecho: 'Trecho' }]
+    evidencias: [{
+      secao: 'introducao',
+      indiceParagrafo: 0,
+      fonteId: 'F1',
+      trecho: 'Introdução suficientemente detalhada'
+    }]
   };
   assert.equal(validarSecoes(dados), true);
   assert.equal(validarSecoes({ ...dados, secaoExtra: ['Campo não permitido.'] }), false);
@@ -496,7 +501,7 @@ test('rejeita excerto curto demais para identificar uma evidência acadêmica', 
   };
   assert.throws(
     () => validarEvidenciasTextuais(dados, [fonte]),
-    /3 a 25 palavras/
+    /não foi localizado e não existe excerto literal suficientemente relacionado/
   );
 });
 
