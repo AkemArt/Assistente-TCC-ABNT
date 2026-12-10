@@ -1431,9 +1431,26 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
           return normalizarParagrafoEvidencia(item?.paragrafo) !== normalizarParagrafoEvidencia(original.paragrafo);
         });
         for (const evidencia of correcao.evidencias) {
-          if (typeof evidencia?.trecho !== 'string' || contarPalavrasTexto(evidencia.trecho) < 3 ||
-              contarPalavrasTexto(evidencia.trecho) > 25) {
-            throw new Error('A correção retornou trecho literal fora do limite permitido. Nenhum documento foi liberado.');
+          let trechoValidado = typeof evidencia?.trecho === 'string' ? evidencia.trecho.trim() : '';
+          const quantidadePalavras = contarPalavrasTexto(trechoValidado);
+
+          // Se a IA devolver um excerto curto/longo demais, extraímos uma
+          // passagem contínua do texto original da mesma fonte. A auditoria
+          // semântica seguinte continua obrigatória antes da liberação.
+          if (quantidadePalavras < 3 || quantidadePalavras > 25) {
+            const fonteOriginal = original.fontesReprovadas.find(item =>
+              String(item.fonteId) === String(evidencia?.fonteId)
+            );
+            trechoValidado = fonteOriginal
+              ? selecionarTrechoLiteralDaFonte(correcao.paragrafo, fonteOriginal.textoDisponivel, 25)
+              : null;
+            if (!trechoValidado || contarPalavrasTexto(trechoValidado) < 3 ||
+                contarPalavrasTexto(trechoValidado) > 25) {
+              throw new Error('Não foi possível extrair um trecho literal de 3 a 25 palavras da fonte ' +
+                String(evidencia?.fonteId || 'desconhecida') + '. Nenhum documento foi liberado.');
+            }
+            console.warn('⚠️ Trecho devolvido pela IA fora do limite; excerto literal extraído da fonte original ' +
+              String(evidencia.fonteId) + ' para nova auditoria semântica.');
           }
           parsed.evidencias.push({
             idParagrafo: chave,
@@ -1441,7 +1458,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
             indiceParagrafo: correcao.indiceParagrafo,
             fonteId: evidencia.fonteId,
             paragrafo: correcao.paragrafo.replace(/\[F\d+\]/g, '').trim(),
-            trecho: evidencia.trecho
+            trecho: trechoValidado
           });
         }
       }
