@@ -423,7 +423,11 @@ function selecionarTrechoLiteralDaFonte(paragrafo, textoFonte, limitePalavras = 
   );
   if (!termosAfirmacao.size) return null;
 
-  const conteudo = String(textoFonte || '');
+  const conteudo = String(textoFonte || '')
+    // Recompõe palavras quebradas por hífen no fim da linha antes de
+    // achatar o texto. Se a quebra for removida antes, a palavra fica
+    // artificialmente separada e o próprio validador deixa de reconhecê-la.
+    .replace(/[-\u2010\u2011]\s*(?:\r\n|\r|\n)\s*(?=[\p{L}\p{N}])/gu, '');
   const sentencas = conteudo
     .replace(/\s+/g, ' ')
     .split(/(?<=[.!?;])\s+/u)
