@@ -1,6 +1,7 @@
 require('dotenv').config();
 
 const { GoogleGenAI } = require('@google/genai');
+const { freeRouterPermitido, gerarComFreeRouter } = require('./ai-provider-manager');
 const { pesquisarTrabalhos, formatarReferenciaABNT } = require('./pesquisa-academica');
 
 const aguardarGemini = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -12,12 +13,38 @@ function erroCotaContaGemini(error) {
     /RESOURCE_EXHAUSTED|You exceeded your current quota|check your plan and billing|quota exceeded|insufficient quota|billing details/i.test(mensagem);
 }
 
+function erroFalhaRedeGemini(error) {
+  const nome = String(error?.name || '');
+  const codigo = String(error?.code || error?.cause?.code || '').toUpperCase();
+  const mensagem = String(error?.message || '') + ' ' + String(error?.cause?.message || '');
+  return ['AbortError', 'TimeoutError'].includes(nome) ||
+    ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT'].includes(codigo) ||
+    /timed?\s*out|timeout|fetch failed|socket hang up|network error|connection reset|connection refused|temporary failure in name resolution/i.test(mensagem);
+}
+
 function erroGeminiTransitorio(error) {
   if (erroCotaContaGemini(error)) return false;
   const status = String(error?.status || error?.code || '').toUpperCase();
   const mensagem = String(error?.message || '');
-  return ['429', '500', '502', '503', '504', 'RESOURCE_EXHAUSTED', 'UNAVAILABLE', 'INTERNAL'].includes(status) ||
-    /HTTP\s*(429|500|502|503|504)|RESOURCE_EXHAUSTED|UNAVAILABLE|temporarily unavailable|overloaded/i.test(mensagem);
+  return erroFalhaRedeGemini(error) ||
+    ['408', '429', '500', '502', '503', '504', 'RESOURCE_EXHAUSTED', 'UNAVAILABLE', 'INTERNAL'].includes(status) ||
+    /HTTP\s*(408|429|500|502|503|504)|RESOURCE_EXHAUSTED|UNAVAILABLE|temporarily unavailable|overloaded/i.test(mensagem);
+}
+
+function obterTimeoutGeminiMs() {
+  const configurado = Number(process.env.GEMINI_TIMEOUT_MS);
+  if (!Number.isFinite(configurado) || configurado <= 0) return 180000;
+  return Math.min(600000, Math.max(30000, Math.floor(configurado)));
+}
+
+function criarClienteGemini(apiKey) {
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      timeout: obterTimeoutGeminiMs(),
+      retryOptions: { attempts: 1 }
+    }
+  });
 }
 
 // Prioriza os modelos estáveis mais recentes e mantém dois fallbacks atuais.
@@ -55,11 +82,12 @@ function erroPermiteFallbackModelo(error) {
   // só repete a mesma falha e mantém o Discord preso em "pensando".
   if (erroCotaContaGemini(error)) return false;
   const cotaDoModelo = status === '429' || /HTTP\s*429|rate limit/i.test(mensagem);
-  return modeloNaoDisponivel || cotaDoModelo;
+  const indisponibilidadeDoServico = ['500', '502', '503', '504', 'INTERNAL', 'UNAVAILABLE'].includes(status) || /HTTP\s*(500|502|503|504)|temporarily unavailable|overloaded|UNAVAILABLE|INTERNAL/i.test(mensagem);
+  return modeloNaoDisponivel || cotaDoModelo || indisponibilidadeDoServico;
 }
 
 async function gerarConteudoGeminiComModelo(ai, request, etapa) {
-  const esperas = [1500, 4000];
+  const esperas = [2500];
   for (let tentativa = 0; tentativa <= esperas.length; tentativa += 1) {
     try {
       const resposta = await ai.models.generateContent(request);
@@ -70,7 +98,12 @@ async function gerarConteudoGeminiComModelo(ai, request, etapa) {
     } catch (error) {
       if (!erroGeminiTransitorio(error) || tentativa === esperas.length) {
         const mensagem = String(error?.message || 'Erro sem detalhes');
-        throw new Error('Falha na API Gemini durante ' + etapa + ': ' + mensagem);
+        const erro = new Error('Falha na API Gemini durante ' + etapa + ': ' + mensagem);
+        erro.name = error?.name || 'GeminiError';
+        erro.status = error?.status;
+        erro.code = error?.code;
+        erro.cause = error;
+        throw erro;
       }
       console.warn('⚠️ Gemini temporariamente indisponível em ' + etapa +
         '. Nova tentativa ' + (tentativa + 1) + '/' + esperas.length +
@@ -85,18 +118,41 @@ async function gerarConteudoGeminiComRetry(ai, request, etapa) {
   const { model: _ignorado, ...restante } = request;
   const modelos = listarModelosGemini();
   let ultimoErro;
+
+  const possuiGoogleSearch = (request?.config?.tools || []).some(tool => tool?.googleSearch);
+  if (!ai) {
+    // OpenRouter não oferece o grounding do Google. Não use fallback para tarefas
+    // cuja validade depende de resultados e metadados de busca verificados.
+    if (possuiGoogleSearch) {
+      throw new Error('Esta etapa exige Google Search Grounding do Gemini. O provedor alternativo não substitui a pesquisa fundamentada.');
+    }
+    if (freeRouterPermitido()) return gerarComFreeRouter(request, etapa);
+    throw new Error('Nenhum provedor de IA configurado.');
+  }
+
   for (const modelo of modelos) {
     try {
       const resposta = await gerarConteudoGeminiComModelo(ai, { ...restante, model: modelo }, etapa);
       modeloGeminiAtivo = modelo;
+      console.log('🤖 [' + etapa + '] Provedor utilizado: Gemini (' + modelo + ').');
       return resposta;
     } catch (error) {
       ultimoErro = error;
+      if (erroCotaContaGemini(error) || erroFalhaRedeGemini(error)) break;
       if (!erroPermiteFallbackModelo(error)) throw error;
-      console.warn('⚠️ Modelo Gemini "' + modelo + '" indisponível em ' + etapa + '; tentando o próximo da lista.');
+      console.warn('⚠️ Modelo Gemini "' + modelo + '" indisponível em ' + etapa +
+        '; tentando o próximo modelo configurado.');
     }
   }
-  throw ultimoErro || new Error('Nenhum modelo Gemini disponível na etapa ' + etapa + '.');
+
+  // A busca Google Grounding não é substituída por texto sem fontes verificadas.
+  if (!possuiGoogleSearch && freeRouterPermitido()) {
+    const resposta = await gerarComFreeRouter(request, etapa);
+    console.warn('🔁 [' + etapa + '] Gemini indisponível; fallback OpenRouter Free explicitamente habilitado.');
+    return resposta;
+  }
+
+  throw ultimoErro || new Error('Nenhum provedor de IA disponível na etapa ' + etapa + '.');
 }
 
 function ordenarFontesBibliografia(fontes) {
@@ -200,6 +256,45 @@ function limparJson(texto) {
     .trim();
 }
 
+async function repararJsonMalformado(ai, respostaOriginal, fontesText, maxOutputTokens, etapa) {
+  const conteudoOriginal = String(respostaOriginal || '').trim();
+  if (!conteudoOriginal) throw new Error('A resposta da IA veio vazia em ' + etapa + '.');
+
+  console.warn('⚠️ JSON inválido em ' + etapa + '; solicitando reconstrução estruturada sem alterar os dados das fontes.');
+  const reparo = await gerarConteudoGeminiComRetry(ai, {
+    contents: [
+      'Reconstrua o conteúdo abaixo como um único objeto JSON válido, completo e compatível com o formato solicitado.',
+      'A resposta anterior pode ter sido truncada ou conter aspas/quebras de linha inválidas. Corrija a sintaxe JSON, escape corretamente caracteres de string e complete somente conteúdo que esteja explicitamente sustentado pelo material fornecido.',
+      'Não invente autores, resultados, dados, citações, trechos literais, referências ou identificadores. Preserve os marcadores [F#] e reconstrua o array evidencias somente com os dados existentes e os textos das fontes.',
+      'Se o conteúdo não puder ser completado com segurança, retorne um JSON válido com as seções textuais disponíveis, inclua limitacoes explicando o que faltou e não crie evidências ausentes.',
+      'Responda somente JSON válido, sem markdown ou explicações.',
+      'RESPOSTA ANTERIOR:',
+      conteudoOriginal,
+      'FONTES ORIGINAIS:',
+      fontesText
+    ].join('\\n'),
+    config: {
+      responseMimeType: 'application/json',
+      temperature: 0,
+      maxOutputTokens
+    }
+  }, 'reparação de JSON malformado: ' + etapa);
+
+  const textoReparado = limparJson(reparo && reparo.text);
+  try {
+    return JSON.parse(textoReparado);
+  } catch (error) {
+    console.error('❌ JSON continuou inválido após reconstrução:', {
+      etapa,
+      finishReason: reparo?.finishReason || null,
+      completionTokens: reparo?.usage?.completion_tokens ?? null,
+      tamanhoResposta: textoReparado.length,
+      erro: error.message
+    });
+    throw new Error('A IA não conseguiu reconstruir um JSON válido em ' + etapa + '. Nenhum documento foi liberado.');
+  }
+}
+
 function validarVinculoDeEvidencias(dados, fontes) {
   const idsValidos = new Set(fontes.map(f => f.idFonte));
   const marcadoresEncontrados = new Set();
@@ -207,8 +302,11 @@ function validarVinculoDeEvidencias(dados, fontes) {
     'introducao', 'problemaPesquisa', 'objetivos',
     'fundamentacaoTeorica', 'metodologia', 'discussao', 'conclusao'
   ];
+  // A conclusão pode sintetizar objetivo, percurso e limitações já discutidos
+  // sem introduzir uma nova afirmação empírica. Afirmações factuais novas
+  // continuam obrigadas a usar [F#] e a passar pela auditoria de evidências.
   const secoesQueExigemCitacao = new Set([
-    'introducao', 'fundamentacaoTeorica', 'discussao', 'conclusao'
+    'introducao', 'fundamentacaoTeorica', 'discussao'
   ]);
 
   for (const secao of secoesTextuais) {
@@ -249,6 +347,13 @@ function validarVinculoDeEvidencias(dados, fontes) {
 
 function normalizarParaComparacao(texto) {
   return String(texto || '')
+    // NFKC recompõe ligaturas comuns em PDFs (ex.: ﬁ -> fi) e uniformiza
+    // caracteres de compatibilidade antes de remover acentos.
+    .normalize('NFKC')
+    // Extratores de PDF podem quebrar uma palavra com hífen no fim da linha.
+    // Recompõe somente a quebra tipográfica; não remove hífens internos.
+    .replace(/[-\u2010\u2011]\s*(?:\r\n|\r|\n)\s*(?=[\p{L}\p{N}])/gu, '')
+    .replace(/\u00ad/gu, '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
@@ -287,6 +392,136 @@ function selecionarTrechosRelevantes(texto, tema, objetivo, limite = 12000) {
     .join('\n\n');
 }
 
+function normalizarParagrafoEvidencia(paragrafo) {
+  // O modelo pode omitir ou reposicionar o marcador [F#] ao repetir o parágrafo
+  // no objeto de evidência. O vínculo com a fonte continua sendo validado à parte.
+  return normalizarParaComparacao(String(paragrafo || '').replace(/\[F\d+\]/g, ' '));
+}
+
+function chaveParagrafoFonte(paragrafo, fonteId) {
+  return normalizarParagrafoEvidencia(paragrafo) + '::' + fonteId;
+}
+
+function limitarTrechoLiteral(trecho, limitePalavras = 25) {
+  const texto = String(trecho || '').trim();
+  const palavras = [...texto.matchAll(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu)];
+  if (palavras.length <= limitePalavras) return texto;
+  // Mantém uma passagem contínua e literal; a auditoria semântica posterior
+  // ainda precisa confirmar que o excerto sustenta diretamente a afirmação.
+  const fim = palavras[limitePalavras - 1].index + palavras[limitePalavras - 1][0].length;
+  return texto.slice(0, fim).trim();
+}
+
+/**
+ * Recupera um excerto literalmente existente no conteúdo da fonte.
+ * A seleção é apenas lexical; a auditoria semântica obrigatória decide se
+ * o excerto realmente sustenta a afirmação. Nunca cria ou reescreve palavras.
+ */
+function selecionarTrechoLiteralDaFonte(paragrafo, textoFonte, limitePalavras = 25) {
+  const termosAfirmacao = new Set(
+    normalizarParaComparacao(paragrafo).split(' ').filter(termo => termo.length >= 4)
+  );
+  if (!termosAfirmacao.size) return null;
+
+  const conteudo = String(textoFonte || '');
+  const sentencas = conteudo
+    .replace(/\s+/g, ' ')
+    .split(/(?<=[.!?;])\s+/u)
+    .map(item => item.trim())
+    .filter(Boolean);
+  const candidatas = [];
+
+  for (const sentenca of sentencas) {
+    const palavras = [...sentenca.matchAll(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu)];
+    if (palavras.length < 3) continue;
+    const tamanhos = palavras.length <= limitePalavras
+      ? [palavras.length]
+      : Array.from({ length: palavras.length - limitePalavras + 1 }, (_, i) =>
+          i % 4 === 0 || i === palavras.length - limitePalavras ? limitePalavras : 0
+        ).filter(Boolean);
+    for (const tamanho of tamanhos) {
+      const maxInicio = Math.max(0, palavras.length - tamanho);
+      const passos = tamanho === palavras.length ? [0] :
+        Array.from({ length: Math.floor(maxInicio / 4) + 1 }, (_, i) => i * 4)
+          .concat(maxInicio % 4 ? [maxInicio] : []);
+      for (const inicio of passos) {
+        const primeiro = palavras[inicio];
+        const ultimo = palavras[inicio + tamanho - 1];
+        const trecho = sentenca.slice(primeiro.index, ultimo.index + ultimo[0].length).trim();
+        const termosTrecho = [...new Set(normalizarParaComparacao(trecho).split(' ').filter(t => t.length >= 4))];
+        const correspondencias = termosTrecho.filter(termo => termosAfirmacao.has(termo)).length;
+        if (correspondencias < 2) continue;
+        candidatas.push({
+          trecho,
+          correspondencias,
+          proporcao: termosTrecho.length ? correspondencias / termosTrecho.length : 0,
+          palavras: tamanho
+        });
+      }
+    }
+  }
+
+  candidatas.sort((a, b) =>
+    b.correspondencias - a.correspondencias ||
+    b.proporcao - a.proporcao ||
+    a.palavras - b.palavras
+  );
+  return candidatas[0]?.trecho || null;
+}
+
+function resolverParagrafoEvidencia(paragrafoInformado, fonteId, paragrafosComCitacao, secaoPreferida = null) {
+  const chaveExata = chaveParagrafoFonte(paragrafoInformado, fonteId);
+  if (paragrafosComCitacao.has(chaveExata)) {
+    return { chave: chaveExata, registro: paragrafosComCitacao.get(chaveExata) };
+  }
+
+  const tokensInformados = normalizarParagrafoEvidencia(paragrafoInformado)
+    .split(' ').filter(token => token.length >= 3);
+  if (tokensInformados.length < 5) return null;
+  const conjuntoInformado = new Set(tokensInformados);
+  const candidatos = [];
+  for (const [chave, registro] of paragrafosComCitacao) {
+    if (registro.fonteId !== fonteId) continue;
+    if (secaoPreferida && registro.secao !== secaoPreferida) continue;
+    const conjuntoCandidato = new Set(
+      normalizarParagrafoEvidencia(registro.paragrafo).split(' ').filter(token => token.length >= 3)
+    );
+    if (conjuntoCandidato.size < 5) continue;
+    let intersecao = 0;
+    for (const token of conjuntoInformado) if (conjuntoCandidato.has(token)) intersecao += 1;
+    // Contenção: a cópia do modelo pode ser parcial, portanto a diferença
+    // de comprimento não deve reduzir a pontuação de uma correspondência.
+    const similaridade = intersecao / Math.min(conjuntoInformado.size, conjuntoCandidato.size);
+    if (similaridade >= 0.65) candidatos.push({ chave, registro, similaridade });
+  }
+  candidatos.sort((a, b) => b.similaridade - a.similaridade);
+  if (!candidatos.length) return null;
+  if (candidatos.length > 1 && candidatos[0].similaridade - candidatos[1].similaridade < 0.15) return null;
+  return { chave: candidatos[0].chave, registro: candidatos[0].registro };
+}
+
+function pontuarTrechoParaAfirmacao(paragrafo, trecho) {
+  const termosAfirmacao = new Set(
+    normalizarParagrafoEvidencia(paragrafo).split(' ').filter(termo => termo.length >= 4)
+  );
+  const termosTrecho = [...new Set(
+    normalizarParaComparacao(trecho).split(' ').filter(termo => termo.length >= 4)
+  )];
+  const correspondencias = termosTrecho.filter(termo => termosAfirmacao.has(termo)).length;
+  return {
+    correspondencias,
+    proporcao: termosTrecho.length ? correspondencias / termosTrecho.length : 0,
+    palavras: (String(trecho).match(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu) || []).length
+  };
+}
+
+function compararPontuacoesTrecho(a, b) {
+  if (!b) return 1;
+  if (a.correspondencias !== b.correspondencias) return a.correspondencias - b.correspondencias;
+  if (Math.abs(a.proporcao - b.proporcao) > 0.0001) return a.proporcao - b.proporcao;
+  return a.palavras - b.palavras;
+}
+
 function validarEvidenciasTextuais(dados, fontes) {
   if (!Array.isArray(dados.evidencias) || !dados.evidencias.length) {
     throw new Error('A IA não forneceu trechos de evidência rastreáveis. Nenhuma afirmação acadêmica será tratada como comprovada.');
@@ -298,59 +533,221 @@ function validarEvidenciasTextuais(dados, fontes) {
     'fundamentacaoTeorica', 'metodologia', 'discussao', 'conclusao'
   ];
   for (const secao of secoes) {
-    for (const paragrafo of (dados[secao] || [])) {
+    for (const [indiceParagrafo, paragrafo] of (dados[secao] || []).entries()) {
       const marcadores = String(paragrafo).match(/\[F\d+\]/g) || [];
       for (const marcador of marcadores) {
         const fonteId = 'F' + Number(marcador.match(/\d+/)[0]);
-        const chave = String(paragrafo) + '::' + fonteId;
-        paragrafosComCitacao.set(chave, { paragrafo: String(paragrafo), fonteId });
+        const chave = chaveParagrafoFonte(paragrafo, fonteId);
+        paragrafosComCitacao.set(chave, {
+          paragrafo: String(paragrafo),
+          fonteId,
+          secao,
+          indiceParagrafo
+        });
       }
     }
   }
 
   const evidenciasValidadas = new Map();
+  const pontuacoesEvidencia = new Map();
   for (const evidencia of dados.evidencias) {
-    if (!evidencia || typeof evidencia.paragrafo !== 'string' ||
-        typeof evidencia.fonteId !== 'string' || typeof evidencia.trecho !== 'string') {
+    if (!evidencia || typeof evidencia.fonteId !== 'string' || typeof evidencia.trecho !== 'string') {
       throw new Error('A estrutura de evidências retornada pela IA está incompleta.');
     }
-    const chave = evidencia.paragrafo + '::' + evidencia.fonteId;
-    if (!paragrafosComCitacao.has(chave)) {
-      throw new Error('Foi apresentada evidência sem correspondência exata com um parágrafo e sua citação.');
+    const fonteMatch = evidencia.fonteId.match(/^F(\d+)$/i);
+    if (!fonteMatch) {
+      throw new Error('A evidência contém um identificador de fonte inválido.');
     }
-    const fonte = fontes.find(item => item.idFonte === evidencia.fonteId);
+    const fonteId = 'F' + Number(fonteMatch[1]);
+    let correspondencia = null;
+
+    // Identificador canônico emitido pelo próprio mapa de parágrafos. Como é
+    // copiado literalmente do mapa, evita depender de índices recontados pelo
+    // modelo ou de cópias truncadas do parágrafo.
+    if (typeof evidencia.idParagrafo === 'string') {
+      const matchId = evidencia.idParagrafo.match(/^([A-Za-z]+):(\d+)$/);
+      if (matchId && secoes.includes(matchId[1])) {
+        const secaoId = matchId[1];
+        const indiceId = Number(matchId[2]);
+        const paragrafoId = Array.isArray(dados[secaoId]) ? dados[secaoId][indiceId] : null;
+        if (typeof paragrafoId === 'string' &&
+            (paragrafoId.match(/\[F\d+\]/g) || []).includes('[' + fonteId + ']')) {
+          const chaveId = chaveParagrafoFonte(paragrafoId, fonteId);
+          correspondencia = { chave: chaveId, registro: paragrafosComCitacao.get(chaveId) };
+        }
+      }
+    }
+
+    // Preferência secundária pelo vínculo estrutural (seção + índice), que evita depender
+    // da cópia literal de parágrafos longos feita pelo modelo.
+    if (!correspondencia && typeof evidencia.secao === 'string' && Number.isInteger(evidencia.indiceParagrafo)) {
+      const secoesPermitidas = new Set(secoes);
+      const lista = secoesPermitidas.has(evidencia.secao) ? dados[evidencia.secao] : null;
+      const paragrafoIndexado = Array.isArray(lista) ? lista[evidencia.indiceParagrafo] : null;
+      const marcadorEsperado = '[' + fonteId + ']';
+      if (typeof paragrafoIndexado === 'string' &&
+          evidencia.indiceParagrafo >= 0 &&
+          paragrafoIndexado.match(/\[F\d+\]/g)?.includes(marcadorEsperado)) {
+        const chaveIndexada = chaveParagrafoFonte(paragrafoIndexado, fonteId);
+        // O índice estrutural é o vínculo primário definido no prompt. A cópia
+        // textual é apenas uma conferência auxiliar: modelos podem truncá-la ou
+        // reescrevê-la. A afirmação efetivamente auditada será sempre o parágrafo
+        // canônico do índice, e a auditoria semântica posterior pode reprová-la.
+        if (paragrafosComCitacao.has(chaveIndexada)) {
+          correspondencia = { chave: chaveIndexada, registro: paragrafosComCitacao.get(chaveIndexada) };
+        }
+      }
+    }
+
+    // Recuperação segura de erro de índice zero-based/um-based:
+    // examine somente os dois vizinhos imediatos na MESMA seção e aceite
+    // apenas se exatamente um deles contiver o marcador da mesma fonte.
+    // Isso corrige o deslocamento de uma posição sem escolher entre vários
+    // parágrafos nem alterar a fonte citada.
+    if (!correspondencia && typeof evidencia.paragrafo !== 'string' &&
+        typeof evidencia.secao === 'string' &&
+        secoes.includes(evidencia.secao) && Number.isInteger(evidencia.indiceParagrafo)) {
+      const lista = dados[evidencia.secao];
+      const candidatosAdjacentes = [-1, 1]
+        .map(deslocamento => evidencia.indiceParagrafo + deslocamento)
+        .filter(indice => indice >= 0 && Array.isArray(lista) && indice < lista.length)
+        .map(indice => ({ indice, paragrafo: lista[indice] }))
+        .filter(item => typeof item.paragrafo === 'string' &&
+          (item.paragrafo.match(/\[F\d+\]/g) || []).includes('[' + fonteId + ']'));
+      if (candidatosAdjacentes.length === 1) {
+        const item = candidatosAdjacentes[0];
+        const chaveAdjacente = chaveParagrafoFonte(item.paragrafo, fonteId);
+        correspondencia = { chave: chaveAdjacente, registro: paragrafosComCitacao.get(chaveAdjacente) };
+      }
+    }
+
+    // Se o índice estrutural vier incorreto, só tente recuperar quando o
+    // modelo também devolver o texto do parágrafo. A recuperação é exata ou
+    // muito próxima, única e restrita à mesma fonte; nunca associa por fonte
+    // isoladamente quando há mais de um candidato.
+    const possuiIndiceEstrutural = typeof evidencia.secao === 'string' &&
+      secoes.includes(evidencia.secao) &&
+      Number.isInteger(evidencia.indiceParagrafo);
+    if (!correspondencia && possuiIndiceEstrutural && typeof evidencia.paragrafo === 'string') {
+      // Primeiro respeita a seção informada. Se o modelo informou uma seção
+      // errada, permite uma recuperação global somente por texto único e para
+      // a mesma fonte. O candidato continua sujeito à validação literal e à
+      // auditoria semântica; nunca se associa apenas pela fonte.
+      correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, fonteId, paragrafosComCitacao, evidencia.secao);
+      if (!correspondencia) {
+        correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, fonteId, paragrafosComCitacao);
+      }
+    }
+    // Compatibilidade com modelos que omitem os campos estruturais:
+    // só recupera automaticamente se existir exatamente um parágrafo ainda
+    // não vinculado para a mesma fonte em todo o documento. Nunca troca a fonte.
+    if (!correspondencia && typeof evidencia.paragrafo !== 'string') {
+      // A recuperação por exclusividade só é segura quando o modelo não enviou
+      // uma cópia textual para conferência. Se o texto foi informado, ele deve
+      // corresponder a uma candidata; não podemos ignorar uma divergência e
+      // escolher o único parágrafo restante apenas por exclusão.
+      const candidatosEstruturais = [...paragrafosComCitacao.entries()].filter(([chave, registro]) =>
+        registro.fonteId === fonteId && !evidenciasValidadas.has(chave)
+      );
+      if (candidatosEstruturais.length === 1) {
+        const [chave, registro] = candidatosEstruturais[0];
+        correspondencia = { chave, registro };
+      }
+    }
+
+    // Compatibilidade com respostas antigas: só aceita cópia exata ou
+    // correspondência textual única e muito próxima.
+    if (!correspondencia && !possuiIndiceEstrutural && typeof evidencia.paragrafo === 'string') {
+      // Só usa busca global por texto nos formatos legados sem índice estrutural.
+      // Se o modelo forneceu seção/índice, não atravessa seções procurando
+      // outro parágrafo parecido depois de falhar na seção indicada.
+      correspondencia = resolverParagrafoEvidencia(evidencia.paragrafo, fonteId, paragrafosComCitacao);
+    }
+    if (!correspondencia) {
+      const secaoInformada = typeof evidencia.secao === 'string' ? evidencia.secao : 'ausente';
+      const indiceInformado = Number.isInteger(evidencia.indiceParagrafo) ? String(evidencia.indiceParagrafo) : 'ausente';
+      const candidatosFonte = [...paragrafosComCitacao.values()].filter(registro => registro.fonteId === fonteId).length;
+      throw new Error('A evidência ' + fonteId + ' não pôde ser vinculada com segurança: seção=' +
+        secaoInformada + ', índice=' + indiceInformado + ', parágrafo=' +
+        (typeof evidencia.paragrafo === 'string' ? 'informado' : 'ausente') +
+        ', parágrafos citados para essa fonte=' + candidatosFonte +
+        '. A fonte e o trecho literal não foram alterados.');
+    }
+    const chave = correspondencia.chave;
+    const fonte = fontes.find(item => item.idFonte === fonteId);
     const textoBase = fonte && (fonte.textoCompleto || fonte.resumo);
     if (!fonte || !textoBase) {
-      throw new Error('A fonte ' + evidencia.fonteId + ' não possui texto completo nem resumo verificável. Ela não pode sustentar afirmações.');
+      throw new Error('A fonte ' + fonteId + ' não possui texto completo nem resumo verificável. Ela não pode sustentar afirmações.');
     }
-    const trechoNormalizado = normalizarParaComparacao(evidencia.trecho);
-    const textoNormalizado = normalizarParaComparacao(textoBase);
-    const quantidadePalavrasTrecho = (String(evidencia.trecho).trim().match(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu) || []).length;
-    if (quantidadePalavrasTrecho > 25) {
-      throw new Error('O trecho literal da fonte excede o limite de 25 palavras. Solicite um excerto mais curto e mantenha o link do artigo para conferência.');
+    let trechoLiteral = limitarTrechoLiteral(evidencia.trecho, 25);
+    let trechoNormalizado = normalizarParaComparacao(trechoLiteral);
+    let textoNormalizado = normalizarParaComparacao(textoBase);
+    let quantidadePalavrasTrecho = (trechoLiteral.match(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu) || []).length;
+    const trechoExisteNaFonte = quantidadePalavrasTrecho >= 3 &&
+      trechoNormalizado.length >= 15 &&
+      (' ' + textoNormalizado + ' ').includes(' ' + trechoNormalizado + ' ');
+    if (!trechoExisteNaFonte) {
+      // Não confiar no excerto inventado/parafraseado pelo modelo: recuperar
+      // uma sequência literal do texto real da mesma fonte. A auditoria
+      // semântica posterior continua obrigatória e pode reprovar a afirmação.
+      const trechoRecuperado = selecionarTrechoLiteralDaFonte(
+        paragrafosComCitacao.get(chave).paragrafo,
+        textoBase,
+        25
+      );
+      if (!trechoRecuperado) {
+        throw new Error('O trecho atribuído à fonte ' + fonteId + ' não foi localizado e não existe excerto literal suficientemente relacionado no texto recuperado. A afirmação foi bloqueada.');
+      }
+      console.warn('⚠️ Excerto literal do modelo não localizado para ' + fonteId +
+        '; usando passagem extraída deterministicamente da mesma fonte para auditoria semântica.');
+      trechoLiteral = trechoRecuperado;
+      trechoNormalizado = normalizarParaComparacao(trechoLiteral);
+      textoNormalizado = normalizarParaComparacao(textoBase);
+      quantidadePalavrasTrecho = (trechoLiteral.match(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu) || []).length;
     }
-    if (quantidadePalavrasTrecho < 3 || trechoNormalizado.length < 15) {
-      throw new Error('O trecho literal é curto demais para identificar a evidência. Use uma passagem contínua de 3 a 25 palavras.');
+    if (quantidadePalavrasTrecho < 3 || quantidadePalavrasTrecho > 25 ||
+        !(' ' + textoNormalizado + ' ').includes(' ' + trechoNormalizado + ' ')) {
+      throw new Error('O trecho literal da fonte ' + fonteId + ' não passou pela conferência textual. A afirmação foi bloqueada.');
     }
-    if (!textoNormalizado.includes(trechoNormalizado)) {
-      throw new Error('O trecho atribuído à fonte ' + evidencia.fonteId + ' não foi localizado no texto recuperado. A afirmação foi bloqueada.');
+    let indiceTrecho = textoBase.toLowerCase().indexOf(trechoLiteral.toLowerCase());
+    if (indiceTrecho < 0) {
+      // Se a correspondência dependeu de normalização de PDF, estima a posição
+      // equivalente no texto original para enviar contexto próximo à auditoria.
+      const indiceNormalizado = textoNormalizado.indexOf(trechoNormalizado);
+      if (indiceNormalizado >= 0) {
+        indiceTrecho = Math.round(
+          indiceNormalizado * textoBase.length / Math.max(1, textoNormalizado.length)
+        );
+      }
     }
-    if (evidenciasValidadas.has(chave)) {
-      throw new Error('Há evidências duplicadas para a mesma afirmação e fonte.');
-    }
-    const indiceTrecho = textoBase.toLowerCase().indexOf(evidencia.trecho.toLowerCase());
     const inicioContexto = indiceTrecho >= 0 ? Math.max(0, indiceTrecho - 3500) : 0;
     const fimContexto = indiceTrecho >= 0
-      ? Math.min(textoBase.length, indiceTrecho + evidencia.trecho.length + 4500)
+      ? Math.min(textoBase.length, indiceTrecho + trechoLiteral.length + 4500)
       : Math.min(textoBase.length, 18000);
-    evidenciasValidadas.set(chave, {
-      paragrafo: evidencia.paragrafo,
-      fonteId: evidencia.fonteId,
-      trecho: evidencia.trecho,
+    const evidenciaCandidata = {
+      paragrafo: paragrafosComCitacao.get(chave).paragrafo,
+      fonteId,
+      trecho: trechoLiteral,
       textoFonte: textoBase.slice(inicioContexto, fimContexto),
       statusTextoCompleto: fonte.statusTextoCompleto || 'Somente resumo disponível',
       titulo: fonte.titulo
-    });
+    };
+    const pontuacaoCandidata = pontuarTrechoParaAfirmacao(evidenciaCandidata.paragrafo, trechoLiteral);
+
+    if (evidenciasValidadas.has(chave)) {
+      const pontuacaoAnterior = pontuacoesEvidencia.get(chave);
+      // O modelo pode fornecer dois trechos literais diferentes para a mesma
+      // afirmação e fonte. Isso não cria duas afirmações: conservamos um único
+      // trecho, priorizando o que compartilha mais termos com a afirmação.
+      // A auditoria semântica posterior continua obrigatória e pode reprovar.
+      if (compararPontuacoesTrecho(pontuacaoCandidata, pontuacaoAnterior) > 0) {
+        evidenciasValidadas.set(chave, evidenciaCandidata);
+        pontuacoesEvidencia.set(chave, pontuacaoCandidata);
+      }
+      continue;
+    }
+    evidenciasValidadas.set(chave, evidenciaCandidata);
+    pontuacoesEvidencia.set(chave, pontuacaoCandidata);
   }
 
   for (const [chave] of paragrafosComCitacao) {
@@ -421,7 +818,8 @@ async function verificarSustentacaoSemantica(ai, evidencias) {
   return evidencias.map((_, indice) => porIndice.get(indice));
 }
 
-function validarSecoes(dados) {
+function diagnosticarSecoes(dados) {
+  const problemas = [];
   const obrigatorias = [
     'introducao',
     'problemaPesquisa',
@@ -430,25 +828,166 @@ function validarSecoes(dados) {
     'metodologia',
     'discussao',
     'conclusao',
-    'limitacoes',
-    'verificacoes',
     'evidencias'
   ];
-  if (!dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
+  const auxiliaresOpcionais = ['limitacoes', 'verificacoes'];
+  const permitidas = new Set([...obrigatorias, ...auxiliaresOpcionais]);
+
+  if (!dados || typeof dados !== 'object' || Array.isArray(dados)) {
+    return ['a resposta não é um objeto JSON'];
+  }
+
   const chaves = Object.keys(dados);
-  if (chaves.length !== obrigatorias.length || !obrigatorias.every(chave => chaves.includes(chave))) return false;
-  return obrigatorias.every(chave => {
-    if (!Array.isArray(dados[chave]) || !dados[chave].length) return false;
-    if (chave === 'evidencias') {
-      return dados[chave].every(item =>
-        item && typeof item.paragrafo === 'string' &&
-        typeof item.fonteId === 'string' && typeof item.trecho === 'string'
-      );
+  const ausentes = obrigatorias.filter(chave => !chaves.includes(chave));
+  const extras = chaves.filter(chave => !permitidas.has(chave));
+  if (ausentes.length) problemas.push('chaves obrigatórias ausentes: ' + ausentes.join(', '));
+  if (extras.length) problemas.push('chaves não permitidas: ' + extras.join(', '));
+
+  const secoesTexto = obrigatorias.filter(chave => chave !== 'evidencias');
+  for (const chave of secoesTexto) {
+    const valor = dados[chave];
+    if (!Array.isArray(valor) || valor.length === 0) {
+      problemas.push(chave + ': deve ser um array não vazio');
+      continue;
     }
-    return dados[chave].every(paragrafo =>
-      typeof paragrafo === 'string' && paragrafo.trim().length >= 20
-    );
-  });
+    const invalidos = valor
+      .map((paragrafo, indice) => ({ paragrafo, indice }))
+      .filter(item => typeof item.paragrafo !== 'string' || item.paragrafo.trim().length < 20);
+    if (invalidos.length) {
+      problemas.push(chave + ': ' + invalidos.length + ' parágrafo(s) não textual(is) ou com menos de 20 caracteres');
+    }
+  }
+
+  if (!Array.isArray(dados.evidencias) || dados.evidencias.length === 0) {
+    problemas.push('evidencias: deve ser um array não vazio');
+  } else {
+    const invalidas = [];
+    const marcadoresPorParagrafo = new Map();
+    for (const secao of secoesTexto) {
+      const paragrafos = Array.isArray(dados[secao]) ? dados[secao] : [];
+      paragrafos.forEach((paragrafo, indiceParagrafo) => {
+        const marcadores = String(paragrafo || '').match(/\[F\d+\]/g) || [];
+        for (const marcador of marcadores) {
+          const fonteId = 'F' + Number(marcador.match(/\d+/)[0]);
+          marcadoresPorParagrafo.set(secao + ':' + indiceParagrafo + ':' + fonteId, {
+            secao, indiceParagrafo, fonteId, paragrafo: String(paragrafo)
+          });
+        }
+      });
+    }
+    // Mapa canônico reutilizado pela validação textual. A validação estrutural
+    // deve aceitar a mesma recuperação conservadora já usada por
+    // validarEvidenciasTextuais: mesma fonte, correspondência única e alta
+    // similaridade do parágrafo. Isso corrige divergências de cópia/índice
+    // sem criar evidências nem alterar trechos literais.
+    const paragrafosCanonicos = new Map();
+    for (const registro of marcadoresPorParagrafo.values()) {
+      const chave = chaveParagrafoFonte(registro.paragrafo, registro.fonteId);
+      paragrafosCanonicos.set(chave, registro);
+    }
+
+    const paresComEvidencia = new Set();
+    dados.evidencias.forEach((item, indice) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        invalidas.push(indice + ' (item não é objeto)');
+        return;
+      }
+      const camposAusentes = [];
+      const fonteMatch = typeof item.fonteId === 'string' && item.fonteId.match(/^F(\d+)$/i);
+      const fonteId = fonteMatch ? 'F' + Number(fonteMatch[1]) : null;
+      if (!fonteId) camposAusentes.push('fonteId válido');
+      if (typeof item.trecho !== 'string' || !item.trecho.trim()) camposAusentes.push('trecho');
+      let local = null;
+      if (typeof item.idParagrafo === 'string') {
+        const idMatch = item.idParagrafo.match(/^([A-Za-z]+):(\d+)$/);
+        if (idMatch && secoesTexto.includes(idMatch[1])) {
+          local = { secao: idMatch[1], indiceParagrafo: Number(idMatch[2]) };
+        }
+      }
+      if (!local && typeof item.secao === 'string' &&
+          secoesTexto.includes(item.secao) &&
+          Number.isInteger(item.indiceParagrafo) && item.indiceParagrafo >= 0) {
+        local = { secao: item.secao, indiceParagrafo: item.indiceParagrafo };
+      }
+      let chaveCorrespondente = null;
+      if (local && fonteId) {
+        const chaveInformada = local.secao + ':' + local.indiceParagrafo + ':' + fonteId;
+        if (marcadoresPorParagrafo.has(chaveInformada)) {
+          chaveCorrespondente = chaveInformada;
+        }
+      }
+
+      // Índices e IDs gerados pelo modelo podem sofrer deslocamento quando ele
+      // reescreve/reordena os parágrafos. Se o endereço estrutural não apontar
+      // para o marcador correto, recupera somente por cópia textual única,
+      // normalizada, e mantendo exatamente a mesma fonte. Nunca associa apenas
+      // pelo fonteId.
+      if (!chaveCorrespondente && typeof item.paragrafo === 'string' &&
+          item.paragrafo.trim() && fonteId) {
+        const textoInformado = normalizarParagrafoEvidencia(item.paragrafo);
+        const candidatos = [...marcadoresPorParagrafo.entries()].filter(([, registro]) =>
+          registro.fonteId === fonteId &&
+          normalizarParagrafoEvidencia(registro.paragrafo) === textoInformado
+        );
+        if (candidatos.length === 1) {
+          chaveCorrespondente = candidatos[0][0];
+        } else if (candidatos.length > 1) {
+          invalidas.push(indice + ' (cópia textual ambígua: mais de um parágrafo com o mesmo marcador)');
+        } else {
+          // Recuperação aproximada somente quando há um único candidato claro
+          // para a mesma fonte. Nunca associa evidência apenas pelo fonteId.
+          const recuperado = resolverParagrafoEvidencia(
+            item.paragrafo,
+            fonteId,
+            paragrafosCanonicos,
+            local ? local.secao : null
+          ) || resolverParagrafoEvidencia(item.paragrafo, fonteId, paragrafosCanonicos);
+          if (recuperado) {
+            const registro = recuperado.registro;
+            chaveCorrespondente = registro.secao + ':' + registro.indiceParagrafo + ':' + fonteId;
+          }
+        }
+      }
+
+      // Sem cópia textual, aceita apenas o deslocamento de uma posição na
+      // mesma seção quando exatamente um dos vizinhos contém a mesma fonte.
+      if (!chaveCorrespondente && !invalidas.some(item => item.startsWith(indice + ' ')) &&
+          local && fonteId && typeof item.paragrafo !== 'string') {
+        const lista = dados[local.secao];
+        const adjacentes = [-1, 1]
+          .map(delta => local.indiceParagrafo + delta)
+          .filter(pos => Array.isArray(lista) && pos >= 0 && pos < lista.length)
+          .map(pos => local.secao + ':' + pos + ':' + fonteId)
+          .filter(chave => marcadoresPorParagrafo.has(chave));
+        if (adjacentes.length === 1) chaveCorrespondente = adjacentes[0];
+      }
+
+      if (chaveCorrespondente) {
+        paresComEvidencia.add(chaveCorrespondente);
+      } else if (!invalidas.some(item => item.startsWith(indice + ' '))) {
+        if (!local && !item.paragrafo) camposAusentes.push('vínculo com parágrafo citado');
+        invalidas.push(indice + ' (não corresponde de forma única a um parágrafo com o mesmo marcador [F#])');
+      }
+      if (camposAusentes.length) invalidas.push(indice + ' (' + camposAusentes.join(', ') + ')');
+    });
+    const semEvidencia = [...marcadoresPorParagrafo.keys()].filter(chave => !paresComEvidencia.has(chave));
+    if (semEvidencia.length) {
+      problemas.push('parágrafos com marcador [F#] sem evidência correspondente: ' + semEvidencia.slice(0, 8).join(', '));
+    }
+    if (invalidas.length) problemas.push('evidencias inválidas nos itens: ' + invalidas.slice(0, 8).join('; '));
+  }
+
+  for (const chave of auxiliaresOpcionais) {
+    if (dados[chave] !== undefined &&
+        (!Array.isArray(dados[chave]) || !dados[chave].every(item => typeof item === 'string'))) {
+      problemas.push(chave + ': se presente, deve ser um array de textos');
+    }
+  }
+  return problemas;
+}
+
+function validarSecoes(dados) {
+  return diagnosticarSecoes(dados).length === 0;
 }
 
 function contarPalavrasSecoes(secoes) {
@@ -622,8 +1161,8 @@ async function gerarCitacoesConsagradas(ai, { tema, objetivo }) {
 
 async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesConsagradas = [], fontesBuscaCitacoes = [], onProgress = async () => {} }) {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY ou GOOGLE_API_KEY não configurada. A geração acadêmica foi interrompida para não produzir texto genérico sem IA.');
+  if (!apiKey && !freeRouterPermitido()) {
+    throw new Error('GEMINI_API_KEY não configurada e OpenRouter Free desativado. Configure uma chave OpenRouter gratuita ou aguarde a disponibilidade do Gemini.');
   }
   if (!tema || !String(tema).trim()) throw new Error('Informe o tema do TCC.');
   const paginasPermitidas = new Set([2, 4, 6, 8, 10, 15, 20, 25, 30, 40, 50, 60]);
@@ -634,7 +1173,8 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
     throw new Error('Nenhuma fonte acadêmica foi localizada. Não será gerada uma redação com referências presumidas.');
   }
 
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = apiKey ? criarClienteGemini(apiKey) : null;
+  const maxOutputTokens = Number(pageCount) <= 2 ? 8192 : Number(pageCount) <= 10 ? 16384 : 32768;
   const fontesComResumo = fontes.filter(f => f.resumo && f.resumo.trim());
   const fontesText = fontes.map(fonte => {
     return [
@@ -669,13 +1209,14 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
     '1. Use exclusivamente as fontes listadas para citações e afirmações atribuídas a estudos.',
     '2. Quando uma afirmação for sustentada por uma fonte, inclua o marcador exato [F1], [F2] etc. no fim da frase. O programa converterá esses marcadores em citações autor-data.',
     '2A. A extensão é requisito: distribua o volume entre as seções principais e aproxime-se da meta de palavras informada. Aprofunde definições, delimitações, relações entre conceitos, comparação crítica e justificativas metodológicas, sem repetir ideias.',
-    '2B. Cada parágrafo de introdução, fundamentação teórica, discussão e conclusão deve conter pelo menos um marcador [F#] ligado a uma fonte que sustente suas afirmações. Não deixe afirmações factuais dessas seções sem referência.',
+    '2B. Cada parágrafo de introdução, fundamentação teórica e discussão que contenha afirmações acadêmicas deve incluir pelo menos um marcador [F#] ligado a uma fonte que sustente suas afirmações. Na conclusão, a síntese do objetivo, da resposta possível e das limitações já discutidas pode ser apresentada sem repetir marcadores; qualquer dado, resultado ou afirmação empírica nova na conclusão exige [F#] e evidência literal correspondente.',
     '3. Nunca escreva nomes de pesquisadores famosos, teorias, estatísticas, resultados ou citações textuais que não estejam comprovados nos dados das fontes fornecidas. Citações de autores consagrados são tratadas em uma seção própria, fora deste JSON; não as inclua nos parágrafos.',
     '4. Não cite uma fonte sem resumo ou texto integral como evidência de conteúdo. Ela pode aparecer somente como referência localizada, sinalizando que o conteúdo precisa ser consultado.',
     '5. Não atribua ao artigo resultados que não estejam descritos no material efetivamente disponibilizado. Quando só houver resumo, limite as afirmações ao resumo e não diga que leu o texto completo.',
     '6. Não invente citações diretas, páginas, DOI, autores, datas ou títulos. Não classifique uma fonte como revisada por pares sem comprovação específica.',
     '7. Faça síntese crítica: aproxime e contraste achados quando o texto integral ou os resumos efetivamente disponibilizados permitirem; não faça uma lista mecânica de artigos.',
     '8. Desenvolva o raciocínio a partir do recorte real do tema. Explique conceitos específicos e relações entre variáveis somente quando houver base nas fontes.',
+    '8A. Na conclusão, sintetize diretamente o objetivo, a resposta possível à pergunta e as limitações já apresentadas, sem introduzir novos dados, resultados ou afirmações empíricas. A síntese final não precisa repetir marcadores [F#]; qualquer afirmação factual nova ou específica deve conter [F#] e ter evidência literal correspondente.',
     '9. Não invente metodologia já executada. Apresente uma proposta metodológica compatível com o objetivo e sinalize o que o estudante precisa decidir.',
     '9A. O estudante informou o objetivo, mas não forneceu um problema de pesquisa separado. Apresente a pergunta de pesquisa como proposta preliminar derivada do tema e do objetivo, identificando-a expressamente como sugestão a ser validada com o orientador.',
     '10. Não use parágrafos genéricos sobre a importância da tecnologia, sociedade ou atualidade se não forem pertinentes ao tema.',
@@ -693,9 +1234,9 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
     ' "conclusao": ["parágrafos coerentes com o objetivo, as fontes e as limitações, sem inventar resultados"],',
     ' "limitacoes": ["limitações concretas das fontes recuperadas"],',
     ' "verificacoes": ["itens que o estudante deve conferir nos textos originais"],',
-    ' "evidencias": [{"paragrafo":"copie exatamente um parágrafo citado, incluindo seu marcador [F1]","fonteId":"F1","trecho":"copie literalmente um trecho contínuo de 3 a 25 palavras do texto integral disponibilizado ou, se indisponível, do resumo da fonte, sem alterar palavras"}]',
+    ' "evidencias": [{"idParagrafo":"introducao:0","secao":"introducao|fundamentacaoTeorica|discussao|conclusao|metodologia|problemaPesquisa|objetivos","indiceParagrafo":0,"fonteId":"F1","paragrafo":"copie exatamente o parágrafo citado, preservando o texto e removendo apenas o marcador [F#] se necessário","trecho":"copie literalmente um trecho contínuo de 3 a 25 palavras do texto integral disponibilizado ou, se indisponível, do resumo da fonte, sem alterar palavras"}]',
     '}',
-    '12A. Para CADA parágrafo que contenha [F#], inclua um objeto em evidencias para CADA fonte citada nele. O campo paragrafo deve ser a cópia integral e exata do parágrafo; fonteId deve ser o identificador citado; trecho deve ser uma passagem contínua de 3 a 25 palavras, copiada literalmente do texto integral disponibilizado ou, se ele não existir, do resumo.',
+    '12A. Para CADA parágrafo que contenha [F#], inclua um objeto em evidencias para CADA fonte citada nele. Copie idParagrafo no formato exato secao:indice (por exemplo introducao:0), secao com o nome exato da chave JSON e indiceParagrafo começando em zero dentro dessa seção, todos referentes ao mesmo parágrafo. Informe fonteId exatamente como aparece no marcador, paragrafo com a cópia EXATA do parágrafo correspondente (sem alterar o texto; pode remover somente o marcador [F#]) e trecho literal contínuo de 3 a 25 palavras. idParagrafo é o vínculo primário; secao e indiceParagrafo são conferências redundantes, e paragrafo permite auditoria adicional. Nunca invente ou recalcule esses identificadores.',
     '12B. O trecho literal precisa apoiar diretamente a afirmação do parágrafo. Não escolha uma frase apenas por conter palavras parecidas. Se não houver trecho que sustente a afirmação, reescreva-a como limitação/pergunta em aberto, sem citação afirmativa.',
     '12C. Não use uma fonte para sustentar afirmação sobre população, método, efeito, resultado ou contexto diferente daquele descrito no texto recuperado.',
     '12D. Dê preferência ao texto integral extraído de PDF aberto. Quando só houver resumo, limite a afirmação ao que o resumo efetivamente informa e nunca sugira que o artigo completo foi lido.'
@@ -706,20 +1247,62 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
     config: {
       responseMimeType: 'application/json',
       temperature: 0.35,
-      maxOutputTokens: 32768
+      maxOutputTokens
     }
   }, 'redação acadêmica do TCC');
 
-  let parsed = JSON.parse(limparJson(response && response.text));
+  let parsed;
+  try {
+    parsed = JSON.parse(limparJson(response && response.text));
+  } catch {
+    parsed = await repararJsonMalformado(ai, response && response.text, fontesText, maxOutputTokens, 'redação acadêmica do TCC');
+  }
   if (!validarSecoes(parsed)) {
-    throw new Error('A IA retornou uma estrutura incompleta. Tente novamente; nenhum texto genérico será usado como substituto.');
+    await onProgress(64, 'Ajustando o formato da resposta acadêmica para garantir todas as seções e evidências obrigatórias...');
+    const promptReparacaoEstrutural = [
+      prompt,
+      '',
+      'CORREÇÃO OBRIGATÓRIA DO JSON INCOMPLETO:',
+      'A resposta anterior contém conteúdo útil, mas não atende ao esquema obrigatório. Reentregue um único JSON válido com as oito chaves obrigatórias: introducao, problemaPesquisa, objetivos, fundamentacaoTeorica, metodologia, discussao, conclusao e evidencias. limitacoes e verificacoes são opcionais e só devem ser incluídas se forem arrays de textos.',
+      'Cada chave de seção deve conter um array não vazio de strings substantivas. Nenhuma seção pode faltar ou ficar vazia. Cada parágrafo textual deve ter pelo menos 20 caracteres.',
+      'A chave evidencias deve ser um array não vazio. Para cada marcador [F#] em cada parágrafo citado, inclua fonteId, secao com o nome exato da chave e indiceParagrafo ZERO-BASED dentro do array da seção, além de trecho literal de 3 a 25 palavras copiado da fonte correspondente.',
+      'Não inclua chaves extras, comentários, markdown, blocos de código ou texto antes/depois do JSON. Não invente fontes, trechos, resultados ou dados ausentes. Se uma afirmação não puder ser sustentada, transforme-a em limitação e remova seu marcador.',
+      'MOTIVOS EXATOS DA REPROVAÇÃO ESTRUTURAL:',
+      diagnosticarSecoes(parsed).join('; '),
+      'RESPOSTA ANTERIOR A SER REPARADA:',
+      JSON.stringify(parsed),
+      'FONTES ORIGINAIS DISPONÍVEIS:',
+      fontesText
+    ].join('\n');
+    const respostaReparada = await gerarConteudoGeminiComRetry(ai, {
+      contents: promptReparacaoEstrutural,
+      config: {
+        responseMimeType: 'application/json',
+        temperature: 0,
+        maxOutputTokens
+      }
+    }, 'reparação da estrutura JSON do TCC');
+    try {
+      parsed = JSON.parse(limparJson(respostaReparada && respostaReparada.text));
+    } catch {
+      throw new Error('A IA não conseguiu reparar o JSON acadêmico. Nenhum documento foi liberado.');
+    }
+    if (!validarSecoes(parsed)) {
+      const problemas = diagnosticarSecoes(parsed);
+      console.error('❌ Estrutura JSON rejeitada após reparação:', {
+        problemas,
+        finishReason: respostaReparada?.finishReason || null,
+        completionTokens: respostaReparada?.usage?.completion_tokens ?? null
+      });
+      throw new Error('A IA retornou uma estrutura incompleta mesmo após a tentativa de reparação. Motivos: ' + problemas.join('; ') + '. Nenhum documento será apresentado como concluído.');
+    }
   }
 
   await onProgress(72, 'Redação acadêmica produzida. Conferindo citações e evidências nos artigos selecionados...');
   let evidencias;
   let fontesCitadas;
   let auditoriaEvidencias;
-  const maxTentativasCorrecaoEvidencia = 2;
+  const maxTentativasCorrecaoEvidencia = Number(pageCount) <= 2 ? 2 : 4;
 
   for (let tentativa = 0; tentativa <= maxTentativasCorrecaoEvidencia; tentativa += 1) {
     try {
@@ -742,42 +1325,212 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
           (maxTentativasCorrecaoEvidencia + 1) + ' versões. Nenhuma afirmação sem apoio foi liberada. Pontos a revisar: ' + resumoFalhas);
       }
 
+      // Corrige somente os parágrafos reprovados. Reescrever o TCC inteiro
+      // produz respostas grandes, sujeitas a truncamento e perda de conteúdo aprovado.
       const feedback = naoSustentadas.map(item => ({
-        fonte: item.evidencia.fonteId,
+        fonteId: item.evidencia.fonteId,
         afirmacao: item.evidencia.paragrafo,
         status: item.status,
-        motivoDaAuditoria: item.justificativa
+        motivoDaAuditoria: item.justificativa,
+        textoDisponivel: item.evidencia.textoFonte
       }));
+
+      const gruposCorrecao = new Map();
+      for (const item of feedback) {
+        const fonteId = item.fonteId;
+        const textoAlvo = normalizarParagrafoEvidencia(item.afirmacao);
+        let localizado = null;
+        for (const secao of ['introducao', 'problemaPesquisa', 'objetivos', 'fundamentacaoTeorica', 'metodologia', 'discussao', 'conclusao']) {
+          const lista = Array.isArray(parsed[secao]) ? parsed[secao] : [];
+          for (let indiceParagrafo = 0; indiceParagrafo < lista.length; indiceParagrafo += 1) {
+            const paragrafo = String(lista[indiceParagrafo] || '');
+            const marcadores = paragrafo.match(/\[F\d+\]/g) || [];
+            if (marcadores.includes('[' + fonteId + ']') &&
+                normalizarParagrafoEvidencia(paragrafo) === textoAlvo) {
+              localizado = { secao, indiceParagrafo, paragrafo };
+              break;
+            }
+          }
+          if (localizado) break;
+        }
+        if (!localizado) {
+          throw new Error('Não foi possível localizar de forma única o parágrafo reprovado para correção pontual. Nenhum documento foi liberado.');
+        }
+        const chave = localizado.secao + ':' + localizado.indiceParagrafo;
+        if (!gruposCorrecao.has(chave)) gruposCorrecao.set(chave, {
+          ...localizado,
+          fontesReprovadas: []
+        });
+        gruposCorrecao.get(chave).fontesReprovadas.push(item);
+      }
+
       const promptCorrecao = [
-        prompt,
-        '',
-        'REVISÃO OBRIGATÓRIA APÓS AUDITORIA DE EVIDÊNCIAS:',
-        'A versão anterior contém afirmações que a auditoria não conseguiu confirmar nas fontes indicadas.',
-        'Reescreva o TCC inteiro no mesmo JSON e mantenha o tema, objetivo, estrutura e extensão aproximada.',
-        'Para cada item abaixo, faça uma destas ações: (a) reformule a afirmação para refletir estritamente o que a fonte realmente informa; (b) use outra fonte já fornecida que sustente diretamente a afirmação; ou (c) retire a afirmação factual e apresente a lacuna como limitação/pergunta em aberto, sem atribuí-la ao estudo.',
-        'Não invente evidências, resultados, autores, estatísticas ou trechos. Não tente contornar a auditoria repetindo a mesma afirmação com outras palavras.',
-        'Recrie o array evidencias para corresponder exatamente aos parágrafos e marcadores [F#] da nova versão, usando trechos literais localizáveis nas fontes fornecidas.',
-        'ITENS REPROVADOS NA AUDITORIA:',
-        JSON.stringify(feedback),
-        'FONTES DISPONÍVEIS E SEUS TEXTOS:',
-        fontesText
-      ].join('\\n');
+        'Você é revisor acadêmico. Corrija SOMENTE os parágrafos abaixo que falharam na auditoria.',
+        'Não reescreva o TCC inteiro. Não altere qualquer seção ou parágrafo que não esteja listado.',
+        'Para cada parágrafo, reformule a afirmação para que seja estritamente sustentada pelo material fornecido; se isso não for possível, transforme-a em limitação explícita, sem alegar resultado não comprovado.',
+        'Preserve exatamente os marcadores [F#] existentes no parágrafo. Não acrescente fontes, autores, resultados, números ou fatos.',
+        'Retorne somente JSON válido no formato: {"correcoes":[{"secao":"introducao","indiceParagrafo":0,"paragrafo":"texto integral revisado mantendo os marcadores [F#]","evidencias":[{"fonteId":"F1","trecho":"trecho literal contínuo de 3 a 25 palavras copiado do material fornecido"}]}]}.',
+        'Inclua uma correção para cada parágrafo listado e uma evidência para cada marcador [F#] desse parágrafo. Se a afirmação não puder ser sustentada, use redação de limitação e não mantenha marcador de fonte como sustentação; nesse caso, informe "sem_evidencias" como array vazio e não invente conteúdo.',
+        'Cada trecho precisa existir literalmente no material da fonte correspondente. A aplicação verificará isso novamente.',
+        'PARÁGRAFOS REPROVADOS E MATERIAL DISPONÍVEL:',
+        JSON.stringify([...gruposCorrecao.values()].map(grupo => ({
+          secao: grupo.secao,
+          indiceParagrafo: grupo.indiceParagrafo,
+          paragrafoOriginal: grupo.paragrafo,
+          auditoria: grupo.fontesReprovadas.map(item => ({
+            fonteId: item.fonteId,
+            status: item.status,
+            motivo: item.motivoDaAuditoria,
+            textoDaFonte: item.textoDisponivel
+          }))
+        })))
+      ].join('\n');
 
       const respostaCorrecao = await gerarConteudoGeminiComRetry(ai, {
         contents: promptCorrecao,
         config: {
           responseMimeType: 'application/json',
-          temperature: 0.15,
-          maxOutputTokens: 32768
+          temperature: 0,
+          maxOutputTokens: Math.min(4096, Math.max(1200, gruposCorrecao.size * 900))
         }
-      }, 'correção de afirmações sem sustentação científica');
-      parsed = JSON.parse(limparJson(respostaCorrecao && respostaCorrecao.text));
+      }, 'correção pontual de afirmações sem sustentação científica');
+
+      let correcoesRecebidas;
+      try {
+        const objetoCorrecao = JSON.parse(limparJson(respostaCorrecao && respostaCorrecao.text));
+        correcoesRecebidas = objetoCorrecao && objetoCorrecao.correcoes;
+      } catch {
+        throw new Error('A correção pontual das afirmações retornou JSON inválido. Nenhum documento foi liberado.');
+      }
+      if (!Array.isArray(correcoesRecebidas) || correcoesRecebidas.length !== gruposCorrecao.size) {
+        throw new Error('A correção pontual não retornou todos os parágrafos reprovados. Nenhum documento foi liberado.');
+      }
+
+      for (const correcao of correcoesRecebidas) {
+        const chave = String(correcao?.secao || '') + ':' + String(correcao?.indiceParagrafo);
+        const original = gruposCorrecao.get(chave);
+        if (!original || typeof correcao.paragrafo !== 'string' || correcao.paragrafo.trim().length < 20 ||
+            !Array.isArray(correcao.evidencias)) {
+          throw new Error('A correção pontual retornou um parágrafo ou conjunto de evidências inválido. Nenhum documento foi liberado.');
+        }
+        const marcadoresOriginais = [...new Set(original.paragrafo.match(/\[F\d+\]/g) || [])].sort();
+        const marcadoresNovos = [...new Set(correcao.paragrafo.match(/\[F\d+\]/g) || [])].sort();
+        if (JSON.stringify(marcadoresOriginais) !== JSON.stringify(marcadoresNovos)) {
+          throw new Error('A correção tentou alterar os vínculos de fontes do parágrafo. Nenhum documento foi liberado.');
+        }
+        const fontesInformadas = [...new Set(correcao.evidencias.map(item => String(item?.fonteId || '')))].sort();
+        const fontesEsperadas = marcadoresNovos.map(marcador => 'F' + Number(marcador.match(/\d+/)[0])).sort();
+        if (JSON.stringify(fontesInformadas) !== JSON.stringify(fontesEsperadas)) {
+          throw new Error('A correção não preservou uma evidência para cada fonte citada. Nenhum documento foi liberado.');
+        }
+
+        parsed[correcao.secao][correcao.indiceParagrafo] = correcao.paragrafo;
+        parsed.evidencias = parsed.evidencias.filter(item => {
+          if (item?.secao === correcao.secao && Number(item?.indiceParagrafo) === correcao.indiceParagrafo) return false;
+          if (item?.idParagrafo === chave) return false;
+          return normalizarParagrafoEvidencia(item?.paragrafo) !== normalizarParagrafoEvidencia(original.paragrafo);
+        });
+        for (const evidencia of correcao.evidencias) {
+          let trechoValidado = typeof evidencia?.trecho === 'string' ? evidencia.trecho.trim() : '';
+          const quantidadePalavras = contarPalavrasTexto(trechoValidado);
+
+          // Se a IA devolver um excerto curto/longo demais, extraímos uma
+          // passagem contínua do texto original da mesma fonte. A auditoria
+          // semântica seguinte continua obrigatória antes da liberação.
+          if (quantidadePalavras < 3 || quantidadePalavras > 25) {
+            const fonteOriginal = original.fontesReprovadas.find(item =>
+              String(item.fonteId) === String(evidencia?.fonteId)
+            );
+            trechoValidado = fonteOriginal
+              ? selecionarTrechoLiteralDaFonte(correcao.paragrafo, fonteOriginal.textoDisponivel, 25)
+              : null;
+            if (!trechoValidado || contarPalavrasTexto(trechoValidado) < 3 ||
+                contarPalavrasTexto(trechoValidado) > 25) {
+              throw new Error('Não foi possível extrair um trecho literal de 3 a 25 palavras da fonte ' +
+                String(evidencia?.fonteId || 'desconhecida') + '. Nenhum documento foi liberado.');
+            }
+            console.warn('⚠️ Trecho devolvido pela IA fora do limite; excerto literal extraído da fonte original ' +
+              String(evidencia.fonteId) + ' para nova auditoria semântica.');
+          }
+          parsed.evidencias.push({
+            idParagrafo: chave,
+            secao: correcao.secao,
+            indiceParagrafo: correcao.indiceParagrafo,
+            fonteId: evidencia.fonteId,
+            paragrafo: correcao.paragrafo.replace(/\[F\d+\]/g, '').trim(),
+            trecho: trechoValidado
+          });
+        }
+      }
       if (!validarSecoes(parsed)) {
-        throw new Error('A revisão científica retornou uma estrutura incompleta. Nenhum documento foi liberado.');
+        throw new Error('A correção pontual não passou pela validação estrutural. Nenhum documento foi liberado.');
       }
     } catch (error) {
+      const mensagemErro = String(error && error.message || error);
+      const falhaDeIndiceEvidencia =
+        /não pôde ser vinculada com segurança|Uma afirmação citada não possui trecho literal de apoio correspondente|excede o limite de 25 palavras|curto demais para identificar a evidência|não foi localizado no texto recuperado|duplicadas e divergentes para a mesma afirmação/i.test(mensagemErro);
+
+      if (falhaDeIndiceEvidencia && tentativa < maxTentativasCorrecaoEvidencia) {
+        await onProgress(76, 'Ajustando a correspondência entre citações e índices dos parágrafos, sem alterar fontes ou trechos literais...');
+        const mapaParagrafosCitados = [
+          'MAPA CANÔNICO DOS PARÁGRAFOS CITADOS (extraído diretamente do JSON; estes índices são a referência verdadeira):',
+          ...['introducao', 'problemaPesquisa', 'objetivos', 'fundamentacaoTeorica', 'metodologia', 'discussao', 'conclusao']
+            .flatMap(secao => (Array.isArray(parsed[secao]) ? parsed[secao] : [])
+              .map((paragrafo, indiceParagrafo) => {
+                const marcadores = String(paragrafo || '').match(/\[F\d+\]/g) || [];
+                return marcadores.length
+                  ? JSON.stringify({ idParagrafo: secao + ':' + indiceParagrafo, secao, indiceParagrafo, marcadores, paragrafo: String(paragrafo) })
+                  : null;
+              })
+              .filter(Boolean))
+        ].join('\\n');
+        const promptCorrecaoEstrutural = [
+          prompt,
+          '',
+          'CORREÇÃO ESTRUTURAL OBRIGATÓRIA DAS EVIDÊNCIAS:',
+          'A versão anterior não vinculou corretamente todas as evidências aos parágrafos. Preserve integralmente o texto dos parágrafos e os marcadores [F#], a menos que um parágrafo não possa ser sustentado pela fonte indicada.',
+          'Recrie SOMENTE o array evidencias com exatamente um objeto por combinação única de seção + índice do parágrafo + fonte. Se houver mais de um trecho literal possível para a mesma afirmação e fonte, escolha apenas um, o que melhor sustenta a afirmação; não devolva objetos duplicados com trechos diferentes para a mesma combinação.',
+          'Para cada objeto, copie idParagrafo EXATAMENTE do mapa canônico (formato secao:indice, por exemplo introducao:0). Esse identificador é obrigatório e é o vínculo primário. Copie também secao e indiceParagrafo do mesmo item; não recalcule. Inclua paragrafo com a cópia exata do texto, podendo remover apenas [F#].',
+          'O campo fonteId deve corresponder exatamente ao marcador [F#] daquele parágrafo. O campo trecho deve ser copiado literalmente da fonte indicada, sem alterar palavras, e conter no mínimo 3 e no máximo 25 palavras. Conte as palavras antes de responder.',
+          'Se o trecho original tiver mais de 25 palavras, selecione uma frase contínua menor, de 3 a 25 palavras, que apareça exatamente no texto da mesma fonte e sustente a afirmação. Nunca invente, parafraseie ou misture trechos.',
+          'Não invente índices, não use índices globais, não copie índice de outra seção e não associe um trecho a uma afirmação diferente.',
+          'Use obrigatoriamente o MAPA CANÔNICO abaixo para copiar secao, indiceParagrafo e marcadores. Não recalcule nem estime os índices. O campo paragrafo deve corresponder ao texto do item indicado.',
+          'Se não houver trecho literal de 3 a 25 palavras que sustente diretamente o parágrafo, remova o marcador e transforme a afirmação em limitação ou questão em aberto.',
+          mapaParagrafosCitados,
+          'JSON ANTERIOR PARA CORREÇÃO:',
+          JSON.stringify(parsed),
+          'FONTES E TRECHOS DISPONÍVEIS:',
+          fontesText
+        ].join('\n');
+        const respostaEstrutural = await gerarConteudoGeminiComRetry(ai, {
+          contents: promptCorrecaoEstrutural,
+          config: {
+            responseMimeType: 'application/json',
+            temperature: 0,
+            maxOutputTokens
+          }
+        }, 'correção estrutural dos vínculos de evidência');
+        const respostaEstruturalParsed = JSON.parse(limparJson(respostaEstrutural && respostaEstrutural.text));
+        // O pedido acima solicita a recriação SOMENTE de evidencias. Alguns modelos
+        // devolvem corretamente apenas esse array, sem repetir as demais seções.
+        // Nesse caso, preservamos o conteúdo original e substituímos apenas evidencias.
+        const evidenciasCorrigidas = Array.isArray(respostaEstruturalParsed)
+          ? respostaEstruturalParsed
+          : respostaEstruturalParsed && Array.isArray(respostaEstruturalParsed.evidencias)
+            ? respostaEstruturalParsed.evidencias
+            : null;
+        if (!evidenciasCorrigidas || evidenciasCorrigidas.length === 0) {
+          throw new Error('A correção dos vínculos de evidência não retornou um array válido de evidencias. Nenhum documento será liberado.');
+        }
+        parsed = { ...parsed, evidencias: evidenciasCorrigidas };
+        if (!validarSecoes(parsed)) {
+          throw new Error('O array corrigido de evidências não passou pela validação estrutural. Nenhum documento será liberado.');
+        }
+        continue;
+      }
+
       if (tentativa === maxTentativasCorrecaoEvidencia) throw error;
-      if (/não foi localizado|sem correspondência exata|não possui texto completo|evidência duplicada|estrutura de evidências/i.test(String(error && error.message || error))) {
+      if (/não foi localizado|sem correspondência exata|não possui texto completo|evidência duplicada|estrutura de evidências/i.test(mensagemErro)) {
         throw error;
       }
       throw error;
@@ -912,11 +1665,11 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
 
 async function gerarRascunhoComPesquisa({ tema, objetivo, limite = 8, pageCount = 10, onProgress = async () => {} }) {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY ou GOOGLE_API_KEY não configurada. A geração acadêmica foi interrompida para não produzir texto genérico sem IA.');
+  if (!apiKey && !freeRouterPermitido()) {
+    throw new Error('GEMINI_API_KEY não configurada e OpenRouter Free desativado. Configure uma chave OpenRouter gratuita ou aguarde a disponibilidade do Gemini.');
   }
   if (!tema || !String(tema).trim()) throw new Error('Informe o tema do TCC.');
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = apiKey ? criarClienteGemini(apiKey) : null;
 
   // Economia de cota: as consultas bibliográficas são derivadas deterministicamente
   // do tema/objetivo pelo módulo de pesquisa. Assim, não gastamos uma chamada Gemini
@@ -959,6 +1712,7 @@ module.exports = {
   validarVinculoDeEvidencias,
   validarEvidenciasTextuais,
   validarSecoes,
+  diagnosticarSecoes,
   contarPalavrasSecoes,
   verificarSustentacaoSemantica,
   substituirMarcadores,
@@ -967,5 +1721,8 @@ module.exports = {
   validarCitacoesConsagradas,
   formatarCitacaoConsagrada,
   listarModelosGemini,
-  erroPermiteFallbackModelo
+  erroPermiteFallbackModelo,
+  erroGeminiTransitorio,
+  erroFalhaRedeGemini,
+  obterTimeoutGeminiMs
 };
