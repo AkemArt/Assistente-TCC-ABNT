@@ -1933,7 +1933,7 @@ const PORT = process.env.PORT || 3000;
 
 function validarTokenWorker(authorization, tokenEsperado) {
   if (!tokenEsperado || !authorization) return false;
-  const recebido = String(authorization).replace(/^Bearer\\s+/i, '');
+  const recebido = String(authorization).replace(/^Bearer\s+/i, '');
   const a = Buffer.from(recebido);
   const b = Buffer.from(String(tokenEsperado));
   return a.length === b.length && crypto.timingSafeEqual(a, b);
