@@ -1436,13 +1436,12 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 
   if (interaction.commandName === 'rascunho_tcc') {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const allowed = await ensureAuthenticated(interaction);
     if (!allowed) return;
 
     const tema = interaction.options.getString('tema');
     const objetivo = interaction.options.getString('objetivo') || '';
-
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
     try {
       const resultado = await gerarRascunhoComPesquisa({
@@ -1484,9 +1483,9 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 
   if (interaction.commandName === 'meus_tccs') {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const allowed = await ensureAuthenticated(interaction);
     if (!allowed) return;
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
       const projetos = await academicLibrary.getUserProjects(interaction.user.id);
       if (!projetos.length) {
@@ -1501,11 +1500,11 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 
   if (interaction.commandName === 'pesquisar_fontes') {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const allowed = await ensureAuthenticated(interaction);
     if (!allowed) return;
     const projectId = interaction.options.getInteger('projeto');
     const tema = interaction.options.getString('tema');
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
       const projeto = await academicLibrary.getOwnedProject(projectId, interaction.user.id);
       if (!projeto) return interaction.editReply('🔒 Projeto não encontrado na sua conta.');
@@ -1532,10 +1531,10 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 
   if (interaction.commandName === 'bibliografia_tcc') {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const allowed = await ensureAuthenticated(interaction);
     if (!allowed) return;
     const projectId = interaction.options.getInteger('projeto');
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
       const projeto = await academicLibrary.getOwnedProject(projectId, interaction.user.id);
       if (!projeto) return interaction.editReply('🔒 Projeto não encontrado na sua conta.');
@@ -1555,6 +1554,7 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 
   if (interaction.commandName === 'fichamento') {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const allowed = await ensureAuthenticated(interaction);
     if (!allowed) return;
     const projectId = interaction.options.getInteger('projeto');
@@ -1563,7 +1563,6 @@ client.on(Events.InteractionCreate, async interaction => {
     const titulo = interaction.options.getString('titulo') || '';
     const conteudo = interaction.options.getString('conteudo');
     const pagina = interaction.options.getString('pagina') || '';
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
       const projeto = await academicLibrary.getOwnedProject(projectId, interaction.user.id);
       if (!projeto) return interaction.editReply('🔒 Projeto não encontrado na sua conta.');
@@ -1584,10 +1583,10 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 
   if (interaction.commandName === 'meus_fichamentos') {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const allowed = await ensureAuthenticated(interaction);
     if (!allowed) return;
     const projectId = interaction.options.getInteger('projeto');
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
       const projeto = await academicLibrary.getOwnedProject(projectId, interaction.user.id);
       if (!projeto) return interaction.editReply('🔒 Projeto não encontrado na sua conta.');
