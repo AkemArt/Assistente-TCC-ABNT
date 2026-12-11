@@ -1,5 +1,6 @@
 const db = require('./database');
 const { gerarRascunhoComPesquisa } = require('./ia-tcc');
+const { pesquisarTrabalhos } = require('./pesquisa-academica');
 const {
   Document,
   Packer,
@@ -200,11 +201,21 @@ function sectionHeading(text) {
   });
 }
 
+async function searchAcademicSources(project, limit = 8) {
+  const tema = String(project?.title || '').trim();
+  if (!tema) throw new Error('Informe o tema para pesquisar fontes acadêmicas.');
+  return pesquisarTrabalhos(
+    tema,
+    Math.min(Math.max(Number(limit) || 8, 1), 10),
+    project?.objective || project?.problem || ''
+  );
+}
+
 async function generateTccResearch(project, onProgress = async () => {}) {
   return gerarRascunhoComPesquisa({
     tema: project.title,
     objetivo: project.objective || project.problem || '',
-    limite: 8,
+    limite: Number(project.pageCount) <= 2 ? 4 : Number(project.pageCount) <= 8 ? 6 : 8,
     pageCount: Number(project.pageCount) || 10,
     onProgress
   });
@@ -448,6 +459,7 @@ module.exports = {
   initTccProjects,
   saveProject,
   generateTccResearch,
+  searchAcademicSources,
   generateTccDocx,
   generateTccPptx
 };
