@@ -272,7 +272,7 @@ async function repararJsonMalformado(ai, respostaOriginal, fontesText, maxOutput
       conteudoOriginal,
       'FONTES ORIGINAIS:',
       fontesText
-    ].join('\\n'),
+    ].join('\n'),
     config: {
       responseMimeType: 'application/json',
       temperature: 0,
@@ -1573,7 +1573,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
                   : null;
               })
               .filter(Boolean))
-        ].join('\\n');
+        ].join('\n');
         const promptCorrecaoEstrutural = [
           prompt,
           '',
