@@ -1059,10 +1059,15 @@ client.on(Events.InteractionCreate, async interaction => {
     }
 
     if (interaction.customId === 'cadastrar_modal') {
-      const emailInput = interaction.fields.getTextInputValue('auth_email').trim();
-      const passwordInput = interaction.fields.getTextInputValue('auth_password').trim();
+      // Confirma a interação antes de consultar o Neon. O Discord exige ACK em até 3 s.
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      console.log('🔐 [AUTH_REGISTER] Formulário recebido; confirmação enviada ao Discord.');
 
       try {
+        const emailInput = interaction.fields.getTextInputValue('auth_email').trim();
+        const passwordInput = interaction.fields.getTextInputValue('auth_password').trim();
+
+        console.log('🔐 [AUTH_REGISTER] Iniciando validação e consulta ao banco.');
         const result = await auth.registerUser({
           discordUserId: interaction.user.id,
           discordUsername: interaction.user.username,
@@ -1071,33 +1076,37 @@ client.on(Events.InteractionCreate, async interaction => {
         });
 
         if (!result.ok) {
-          return interaction.reply({
-            content: `⚠️ ${result.message}`,
-            flags: MessageFlags.Ephemeral
-          });
+          console.warn('⚠️ [AUTH_REGISTER] Cadastro recusado pela validação/regra de negócio.');
+          return interaction.editReply({ content: `⚠️ ${result.message}` });
         }
 
-        return interaction.reply({
+        console.log('✅ [AUTH_REGISTER] Registro inserido e sessão iniciada.');
+        return interaction.editReply({
           content:
             `✅ ${result.message}\n` +
             'Deseja manter conectado nas próximas vezes? Escolha uma opção abaixo:',
-          components: [buildKeepConnectedMenu(true)],
-          flags: MessageFlags.Ephemeral
+          components: [buildKeepConnectedMenu(true)]
         });
       } catch (error) {
-        console.error('❌ Erro no registo de utilizador:', describeError(error));
-        return interaction.reply({
-          content: '❌ Erro ao concluir o registo. Tente novamente.',
-          flags: MessageFlags.Ephemeral
+        console.error('❌ [AUTH_REGISTER] Falha técnica no cadastro:', describeError(error));
+        return interaction.editReply({
+          content: '❌ Erro ao concluir o registo. A interação foi recebida, mas o banco não confirmou a operação. Tente novamente.'
+        }).catch(replyError => {
+          console.error('❌ [AUTH_REGISTER] Não foi possível atualizar a resposta:', describeError(replyError));
         });
       }
     }
 
     if (interaction.customId === 'login_modal') {
-      const emailInput = interaction.fields.getTextInputValue('auth_email').trim();
-      const passwordInput = interaction.fields.getTextInputValue('auth_password').trim();
+      // Evita que a latência do banco expire a interação do formulário.
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      console.log('🔐 [AUTH_LOGIN] Formulário recebido; confirmação enviada ao Discord.');
 
       try {
+        const emailInput = interaction.fields.getTextInputValue('auth_email').trim();
+        const passwordInput = interaction.fields.getTextInputValue('auth_password').trim();
+
+        console.log('🔐 [AUTH_LOGIN] Iniciando validação e consulta ao banco.');
         const result = await auth.loginUser({
           discordUserId: interaction.user.id,
           discordUsername: interaction.user.username,
@@ -1106,27 +1115,26 @@ client.on(Events.InteractionCreate, async interaction => {
         });
 
         if (!result.ok) {
-          return interaction.reply({
-            content: `⚠️ ${result.message}`,
-            flags: MessageFlags.Ephemeral
-          });
+          console.warn('⚠️ [AUTH_LOGIN] Login recusado pela validação/regra de negócio.');
+          return interaction.editReply({ content: `⚠️ ${result.message}` });
         }
 
-        const saved = await auth.getSavedLogin(interaction.user.id).catch(() => null);
+        const saved = await auth.getSavedLogin(interaction.user.id);
         const currentKeep = saved?.keep_connected !== false;
 
-        return interaction.reply({
+        console.log('✅ [AUTH_LOGIN] Login concluído e sessão consultada.');
+        return interaction.editReply({
           content:
             `✅ ${result.message}\n` +
             'Deseja manter conectado? Escolha uma opção abaixo:',
-          components: [buildKeepConnectedMenu(currentKeep)],
-          flags: MessageFlags.Ephemeral
+          components: [buildKeepConnectedMenu(currentKeep)]
         });
       } catch (error) {
-        console.error('❌ Erro no login de utilizador:', describeError(error));
-        return interaction.reply({
-          content: '❌ Erro ao realizar o login. Tente novamente.',
-          flags: MessageFlags.Ephemeral
+        console.error('❌ [AUTH_LOGIN] Falha técnica no login:', describeError(error));
+        return interaction.editReply({
+          content: '❌ Erro ao realizar o login. A interação foi recebida, mas não foi possível concluir a operação. Tente novamente.'
+        }).catch(replyError => {
+          console.error('❌ [AUTH_LOGIN] Não foi possível atualizar a resposta:', describeError(replyError));
         });
       }
     }
