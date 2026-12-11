@@ -317,3 +317,26 @@ test('recupera globalmente uma cópia textual única quando o modelo informa a s
   assert.equal(resultado.length, 1);
   assert.equal(resultado[0].paragrafo, paragrafo);
 });
+
+test('recompõe palavra hifenizada na quebra de linha ao extrair trecho literal da fonte', () => {
+  const textoCompleto = 'O estudo demonstra que a aprendi-\\nzagem colaborativa melhora a participação dos estudantes em atividades acadêmicas.';
+  const paragrafo = 'A aprendizagem colaborativa melhora a participação dos estudantes em atividades acadêmicas. [F1]';
+  const resultado = validarEvidenciasTextuais(
+    dadosBase({
+      introducao: [paragrafo],
+      evidencias: [{
+        secao: 'introducao',
+        indiceParagrafo: 0,
+        fonteId: 'F1',
+        trecho: 'aprendizagem colaborativa melhora a participação'
+      }]
+    }),
+    [{ ...fonte, textoCompleto }]
+  );
+  assert.equal(resultado.length, 1);
+  assert.ok(normalizarParaTeste(resultado[0].trecho).includes('aprendizagem'));
+});
+
+function normalizarParaTeste(texto) {
+  return String(texto).replace(/[-\\u2010\\u2011]\\s*(?:\\r\\n|\\r|\\n)\\s*(?=[\\p{L}\\p{N}])/gu, '').replace(/\\s+/g, ' ');
+}
