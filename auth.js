@@ -94,7 +94,7 @@ async function registerUser({ discordUserId, discordUsername, email, password })
   if (existingByDiscord.rowCount > 0) {
     return {
       ok: false,
-      message: `A sua conta do Discord já está registada com o e-mail **${existingByDiscord.rows[0].email}**. Utilize \`/login\`.`
+      message: `A sua conta do Discord já está registada com o e-mail **${existingByDiscord.rows[0].email}**. Utilize \`/login_testes\`.`
     };
   }
 
@@ -105,7 +105,7 @@ async function registerUser({ discordUserId, discordUsername, email, password })
   if (existingByEmail.rowCount > 0) {
     return {
       ok: false,
-      message: 'Este e-mail já se encontra registado. Utilize outro ou faça \`/login\`.'
+      message: 'Este e-mail já se encontra registado. Utilize outro ou faça \`/login_testes\`.'
     };
   }
 
