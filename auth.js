@@ -49,18 +49,19 @@ async function initAuth() {
   `);
 
   await db.query(`
-    DO $
+    DO $auth$
     BEGIN
       IF EXISTS (
         SELECT 1
         FROM information_schema.columns
-        WHERE table_name = 'tcc_users'
+        WHERE table_schema = 'public'
+          AND table_name = 'tcc_users'
           AND column_name = 'login_user'
       ) THEN
-        ALTER TABLE tcc_users ALTER COLUMN login_user DROP NOT NULL;
+        ALTER TABLE public.tcc_users ALTER COLUMN login_user DROP NOT NULL;
       END IF;
-    END
-    $;
+    END;
+    $auth$;
   `);
 
   // Sessões não persistentes são encerradas quando o bot reinicia.
