@@ -87,7 +87,7 @@ function validarDocumentoOffice(buffer, nome, arquivoPrincipal, marcador) {
   assert.ok(arquivos.has(arquivoPrincipal), nome + ' deve conter ' + arquivoPrincipal + '.');
   const tipos = arquivos.get('[Content_Types].xml').toString('utf8');
   const principal = arquivos.get(arquivoPrincipal).toString('utf8');
-  assert.match(tipos, /<Types[\\s>]/, nome + ' deve conter os tipos de conteúdo Office.');
+  assert.ok(tipos.includes('<Types'), nome + ' deve conter os tipos de conteúdo Office.');
   assert.ok(principal.includes(marcador), nome + ' deve conter a estrutura XML principal esperada.');
 }
 
