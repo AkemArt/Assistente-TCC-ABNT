@@ -835,19 +835,21 @@ client.on(Events.InteractionCreate, async interaction => {
       return;
     }
     if (interaction.customId === 'auth_keep_connected_select') {
+      // Confirma o clique antes da consulta ao Neon para evitar expiração da interação.
+      await interaction.deferUpdate();
       const selectedValue = interaction.values[0];
       const enabled = selectedValue === 'sim';
 
       try {
         const updated = await auth.setKeepConnected(interaction.user.id, enabled);
         if (!updated) {
-          return interaction.reply({
+          return interaction.editReply({
             content: '⚠️ Ainda não tem conta registada. Use `/cadastrar` primeiro.',
-            flags: MessageFlags.Ephemeral
+            components: []
           });
         }
 
-        return interaction.update({
+        return interaction.editReply({
           content:
             `⚙️ Preferência guardada para **${updated.email}**: ` +
             `manter conectado = **${updated.keep_connected ? 'Sim' : 'Não'}**.`,
@@ -855,9 +857,9 @@ client.on(Events.InteractionCreate, async interaction => {
         });
       } catch (error) {
         console.error('❌ Erro ao guardar escolha de manter conectado:', describeError(error));
-        return interaction.reply({
+        return interaction.editReply({
           content: '❌ Não foi possível guardar a sua escolha agora.',
-          flags: MessageFlags.Ephemeral
+          components: []
         });
       }
     }
@@ -1348,43 +1350,32 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 
   if (interaction.commandName === 'logout') {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
       await auth.logoutUser(interaction.user.id);
-      return interaction.reply({
-        content: '👋 Sessão encerrada e modo manter conectado desativado.',
-        flags: MessageFlags.Ephemeral
-      });
+      return interaction.editReply('👋 Sessão encerrada e modo manter conectado desativado.');
     } catch (error) {
       console.error('❌ Erro no /logout:', describeError(error));
-      return interaction.reply({
-        content: '❌ Não foi possível encerrar a sessão agora.',
-        flags: MessageFlags.Ephemeral
-      });
+      return interaction.editReply('❌ Não foi possível encerrar a sessão agora.');
     }
   }
 
   if (interaction.commandName === 'manter_conectado') {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
       const saved = await auth.getSavedLogin(interaction.user.id);
       if (!saved) {
-        return interaction.reply({
-          content: '⚠️ Ainda não tem conta registada. Use `/cadastrar` primeiro.',
-          flags: MessageFlags.Ephemeral
-        });
+        return interaction.editReply('⚠️ Ainda não tem conta registada. Use `/cadastrar` primeiro.');
       }
 
-      return interaction.reply({
+      return interaction.editReply({
         content:
           `⚙️ Conta **${saved.email}** — escolha se deseja manter conectado:`,
-        components: [buildKeepConnectedMenu(saved.keep_connected)],
-        flags: MessageFlags.Ephemeral
+        components: [buildKeepConnectedMenu(saved.keep_connected)]
       });
     } catch (error) {
       console.error('❌ Erro no /manter_conectado:', describeError(error));
-      return interaction.reply({
-        content: '❌ Não foi possível carregar a opção de manter conectado.',
-        flags: MessageFlags.Ephemeral
-      });
+      return interaction.editReply('❌ Não foi possível carregar a opção de manter conectado.');
     }
   }
 
