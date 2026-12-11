@@ -22,6 +22,7 @@ const {
 const db = require('./database');
 const stats = require('./stats');
 const tccProjects = require('./tcc-projects');
+const academicLibrary = require('./tcc-academic-library');
 const generationQueue = require('./tcc-generation-queue');
 const auth = require('./auth');
 const feedback = require('./feedback');
@@ -51,13 +52,18 @@ const cooldown = new Map();
 const pendingTccProjects = new Map();
 
 function describeError(error) {
-  // Registra apenas metadados seguros; mensagens e URLs podem conter tokens.
+  // Preserva a causa técnica para diagnóstico, removendo credenciais e tokens.
+  const message = String(error?.message || 'Erro sem mensagem')
+    .replace(/Bearer\s+[A-Za-z0-9._~+\/-]+=*/gi, 'Bearer [redigido]')
+    .replace(/(api[_-]?key|token|authorization|password|secret)(\s*[=:]\s*)[^\s&,;]+/gi, '$1$2[redigido]')
+    .replace(/([?&](?:key|api_key|token|access_token)=)[^&\s]+/gi, '$1[redigido]')
+    .slice(0, 700);
   return {
     name: error?.name || 'Error',
     code: error?.code,
     status: error?.status,
     method: error?.method,
-    message: 'Detalhes sensíveis omitidos dos logs.'
+    message
   };
 }
 
@@ -392,6 +398,48 @@ function getSlashCommands() {
       .setDescription('Iniciar um novo projeto de TCC (Word + PowerPoint)'),
 
     new SlashCommandBuilder()
+      .setName('iniciar_tcc_testes')
+      .setDescription('TESTES: iniciar um projeto de TCC no ambiente de testes'),
+
+    new SlashCommandBuilder()
+      .setName('meus_tccs')
+      .setDescription('Listar seus projetos acadêmicos'),
+
+    new SlashCommandBuilder()
+      .setName('pesquisar_fontes')
+      .setDescription('Pesquisar artigos e salvar na biblioteca de um projeto')
+      .addIntegerOption(option => option.setName('projeto').setDescription('Número do projeto em /meus_tccs').setRequired(true).setMinValue(1))
+      .addStringOption(option => option.setName('tema').setDescription('Tema específico para a pesquisa (opcional)').setRequired(false).setMaxLength(250)),
+
+    new SlashCommandBuilder()
+      .setName('bibliografia_tcc')
+      .setDescription('Consultar as fontes salvas na biblioteca do projeto')
+      .addIntegerOption(option => option.setName('projeto').setDescription('Número do projeto em /meus_tccs').setRequired(true).setMinValue(1)),
+
+    new SlashCommandBuilder()
+      .setName('fichamento')
+      .setDescription('Salvar fichamento, citação ou anotação acadêmica')
+      .addIntegerOption(option => option.setName('projeto').setDescription('Número do projeto em /meus_tccs').setRequired(true).setMinValue(1))
+      .addStringOption(option => option.setName('tipo').setDescription('Tipo de anotação').setRequired(true)
+        .addChoices(
+          { name: 'Fichamento', value: 'fichamento' },
+          { name: 'Resumo', value: 'summary' },
+          { name: 'Conceito', value: 'concept' },
+          { name: 'Citação', value: 'quote' },
+          { name: 'Capítulo', value: 'chapter' },
+          { name: 'Anotação geral', value: 'general' }
+        ))
+      .addStringOption(option => option.setName('conteudo').setDescription('Conteúdo do fichamento ou anotação').setRequired(true).setMaxLength(4000))
+      .addIntegerOption(option => option.setName('fonte').setDescription('ID da fonte na bibliografia (opcional)').setRequired(false).setMinValue(1))
+      .addStringOption(option => option.setName('titulo').setDescription('Título da anotação (opcional)').setRequired(false).setMaxLength(100))
+      .addStringOption(option => option.setName('pagina').setDescription('Página consultada (opcional)').setRequired(false).setMaxLength(30)),
+
+    new SlashCommandBuilder()
+      .setName('meus_fichamentos')
+      .setDescription('Consultar os fichamentos salvos no projeto')
+      .addIntegerOption(option => option.setName('projeto').setDescription('Número do projeto em /meus_tccs').setRequired(true).setMinValue(1)),
+
+    new SlashCommandBuilder()
       .setName('estatisticas')
       .setDescription('Ver estatísticas de uso do bot de TCC'),
 
@@ -485,9 +533,22 @@ async function processarProximaGeracaoDaFila() {
   if (filaTccEmExecucao || !client.isReady()) return;
   filaTccEmExecucao = true;
   let item = null;
+  let lockHeartbeat = null;
   try {
+    // Recupera tarefas cujo processo foi encerrado inesperadamente. O heartbeat
+    // abaixo mantém tarefas realmente ativas fora da janela de recuperação.
+    const recuperadas = await generationQueue.recoverStaleGenerations(20);
+    if (recuperadas) {
+      console.warn(`♻️ Fila: ${recuperadas} tarefa(s) interrompida(s) recuperada(s).`);
+    }
     item = await generationQueue.claimNextGeneration();
     if (!item) return;
+    lockHeartbeat = setInterval(() => {
+      generationQueue.touchGenerationLock(item.id).catch(error => {
+        console.error(`⚠️ [FILA #${item.id}] Falha ao renovar bloqueio da tarefa:`, describeError(error));
+      });
+    }, 60 * 1000);
+    if (typeof lockHeartbeat.unref === 'function') lockHeartbeat.unref();
 
     const project = {
       ...(item.project_data || {}),
@@ -548,13 +609,14 @@ async function processarProximaGeracaoDaFila() {
       }
     }
   } finally {
+    if (lockHeartbeat) clearInterval(lockHeartbeat);
     filaTccEmExecucao = false;
   }
 }
 
 async function iniciarWorkerFilaTcc() {
   await generationQueue.initGenerationQueue();
-  const recuperadas = await generationQueue.recoverStaleGenerations(15);
+  const recuperadas = await generationQueue.recoverStaleGenerations(20);
   if (recuperadas) console.log(`♻️ Fila: ${recuperadas} tarefa(s) recuperada(s) após interrupção.`);
   await processarProximaGeracaoDaFila();
   if (filaTccTimer) clearInterval(filaTccTimer);
@@ -589,6 +651,10 @@ client.once(Events.ClientReady, () => {
 
   tccProjects.initTccProjects().catch(error => {
     console.error('❌ Falha ao preparar projetos de TCC:', error);
+  });
+
+  academicLibrary.initAcademicLibrary().catch(error => {
+    console.error('❌ Falha ao preparar biblioteca acadêmica:', describeError(error));
   });
 
   iniciarWorkerFilaTcc().catch(error => {
@@ -694,32 +760,67 @@ client.on(Events.InteractionCreate, async interaction => {
       } catch (error) {
         console.error(`❌ [${totalLabel}] Falha ao iniciar TCC:`, describeError(error), error);
         const erroTexto = String(error?.message || '');
+        const erroDeConfiguracao = /GEMINI_API_KEY|GOOGLE_API_KEY/i.test(erroTexto);
+        const erroDeCota = /You exceeded your current quota|check your plan and billing|quota exceeded|insufficient quota|RESOURCE_EXHAUSTED|billing details/i.test(erroTexto);
+        const erroTemporario = erroDeCota ||
+          /Falha na API Gemini/i.test(erroTexto) && /HTTP\s*(429|500|502|503|504)|\b(429|500|502|503|504)\b|UNAVAILABLE|overloaded|temporarily unavailable|ECONNRESET|ETIMEDOUT/i.test(erroTexto);
+
         let mensagem;
-        if (/GEMINI_API_KEY|GOOGLE_API_KEY/i.test(erroTexto)) {
-          mensagem = '⚠️ A inteligência artificial do bot não está configurada no servidor. Avise o administrador. Nenhum documento foi gerado.';
-        } else if (
-          /You exceeded your current quota|check your plan and billing|quota exceeded|insufficient quota|RESOURCE_EXHAUSTED|billing details/i.test(erroTexto) ||
-          (/Falha na API Gemini/i.test(erroTexto) && /HTTP\s*(429|500|502|503|504)|\b(429|500|502|503|504)\b|UNAVAILABLE|overloaded|temporarily unavailable|ECONNRESET|ETIMEDOUT/i.test(erroTexto))
-        ) {
-          const erroDeCota = /You exceeded your current quota|check your plan and billing|quota exceeded|insufficient quota|RESOURCE_EXHAUSTED|billing details/i.test(erroTexto);
+        if (erroDeConfiguracao) {
+          mensagem =
+            '⚠️ **Não foi possível iniciar a geração do seu TCC.**\\n\\n' +
+            'O serviço de inteligência artificial não está configurado corretamente no servidor. ' +
+            'Seu pedido não foi concluído. Avise a administração para verificar a configuração. ' +
+            'Não envie senhas ou chaves de API pelo Discord.';
+        } else if (erroTemporario) {
           try {
             const itemFila = await generationQueue.enqueueGeneration(project, erroTexto);
             mensagem = erroDeCota
-              ? `⏸️ **A cota do Gemini foi atingida.** Seu projeto foi preservado na fila (protocolo #${itemFila.id}) e terá novas tentativas automáticas. Nenhum documento foi apresentado como concluído. Consulte https://aistudio.google.com/usage para verificar a cota.`
-              : `⏳ **O Gemini está temporariamente indisponível.** Seu projeto foi preservado na fila (protocolo #${itemFila.id}) e terá novas tentativas automáticas. Você não precisa preencher os dados novamente. Nenhum documento foi apresentado como concluído.`;
-            console.log(`🗃️ [${totalLabel}] Projeto ${itemFila.id} registrado na fila persistente após falha temporária/cota Gemini.`);
+              ? '⏸️ **A cota gratuita do Gemini foi atingida neste momento.**\\n\\n' +
+                '✅ Seus dados do TCC foram preservados na fila de retomada.\\n' +
+                `🧾 **Protocolo:** #${itemFila.id}\\n\\n` +
+                '**O que fazer agora:** não precisa preencher o TCC novamente nem iniciar outro pedido igual. ' +
+                'O sistema fará novas tentativas automáticas quando o serviço permitir. ' +
+                'A disponibilidade da cota depende do limite e da renovação definidos pelo Google; não consigo garantir um horário exato.\\n\\n' +
+                'Você pode consultar o uso da API em https://aistudio.google.com/usage. ' +
+                'Se o bot estiver online, acompanhe também o canal #status-do-bot.'
+              : '⏳ **O serviço de inteligência artificial está temporariamente instável.**\\n\\n' +
+                '✅ Seus dados do TCC foram preservados na fila de retomada.\\n' +
+                `🧾 **Protocolo:** #${itemFila.id}\\n\\n` +
+                'Não precisa preencher tudo novamente. O sistema fará novas tentativas automáticas. ' +
+                'Aguarde a recuperação e acompanhe o canal #status-do-bot. ' +
+                'Você receberá o resultado pelo Discord quando a geração for concluída.';
+            console.log(`🗃️ [${totalLabel}] Projeto ${itemFila.id} preservado na fila após falha temporária/cota Gemini.`);
           } catch (queueError) {
             console.error(`❌ [${totalLabel}] Não foi possível registrar a fila de retomada:`, describeError(queueError));
-            mensagem = erroDeCota
-              ? '⏸️ A cota do Gemini foi atingida, mas não consegui confirmar o registro na fila. Seu cadastro inicial pode estar salvo; nenhum documento foi gerado.'
-              : '⏳ O Gemini está temporariamente indisponível, mas não consegui confirmar o registro na fila. Seu cadastro inicial pode estar salvo; nenhum documento foi gerado.';
+            mensagem =
+              '⚠️ **O serviço de inteligência artificial está indisponível e não consegui confirmar que seu pedido entrou na fila.**\\n\\n' +
+              'Por segurança, não vou afirmar que o TCC foi salvo ou que será gerado automaticamente. ' +
+              'Guarde os dados que informou e tente novamente quando o serviço voltar. ' +
+              'Se o problema persistir, avise a administração pelo canal #status-do-bot.';
           }
         } else if (/429|limite de requisições|OpenAlex|Crossref/i.test(erroTexto)) {
-          mensagem = '⚠️ O serviço de pesquisa acadêmica está temporariamente limitando consultas. Seu projeto foi registrado, mas nenhum documento foi gerado. Aguarde alguns minutos antes de tentar novamente.';
-        } else if (/Timeout/.test(erroTexto)) {
-          mensagem = '⏱️ A pesquisa ou geração excedeu o tempo limite. Seu projeto pode ter sido registrado, mas nenhum documento foi concluído. Tente novamente mais tarde.';
+          mensagem =
+            '📚 **O serviço de pesquisa acadêmica atingiu temporariamente um limite de consultas.**\\n\\n' +
+            'A geração não foi concluída nesta tentativa. Aguarde alguns minutos antes de tentar novamente. ' +
+            'Se voltar a acontecer, acompanhe o canal #status-do-bot.';
+        } else if (/Timeout/i.test(erroTexto)) {
+          mensagem =
+            '⏱️ **A geração do TCC demorou mais que o limite permitido.**\\n\\n' +
+            'Não foi possível confirmar a conclusão dos arquivos. Aguarde um pouco e verifique se recebeu uma mensagem do bot antes de iniciar outro pedido, para evitar duplicidade.';
+        } else if (/evidência|evidencias|afirmação|afirmações|sustentação|sustentacao|fonte literal|parágrafo citado/i.test(erroTexto)) {
+          mensagem =
+            '📚 **A revisão das evidências acadêmicas precisa de ajustes.**\\n\\n' +
+            'A pesquisa ou a redação encontrou uma citação que não conseguiu vincular com segurança ao texto recuperado. ' +
+            'Por isso, os documentos não foram liberados e esta falha não significa que a fila do banco tenha falhado. ' +
+            'Nenhuma fonte foi inventada nem a validação científica foi desativada. ' +
+            'A equipe técnica está revisando a correspondência entre parágrafos, trechos e artigos.';
         } else {
-          mensagem = '❌ Não consegui concluir a geração do TCC nesta tentativa. Seu projeto pode ter sido registrado, mas nenhum arquivo será apresentado como concluído. Consulte os registros ou tente novamente mais tarde.';
+          mensagem =
+            '❌ **Não consegui concluir a geração do seu TCC.**\\n\\n' +
+            'Nenhum documento será apresentado como concluído sem ter sido gerado. ' +
+            'O projeto inicial pode estar salvo, mas esta falha não confirma que ele entrou na fila de retomada. ' +
+            'Tente novamente mais tarde e, se o erro continuar, informe à administração o horário desta tentativa.';
         }
         await interaction.editReply({ content: mensagem, embeds: [], files: [] }).catch(() => {});
       } finally {
@@ -958,10 +1059,15 @@ client.on(Events.InteractionCreate, async interaction => {
     }
 
     if (interaction.customId === 'cadastrar_modal') {
-      const emailInput = interaction.fields.getTextInputValue('auth_email').trim();
-      const passwordInput = interaction.fields.getTextInputValue('auth_password').trim();
+      // Confirma a interação antes de consultar o Neon. O Discord exige ACK em até 3 s.
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      console.log('🔐 [AUTH_REGISTER] Formulário recebido; confirmação enviada ao Discord.');
 
       try {
+        const emailInput = interaction.fields.getTextInputValue('auth_email').trim();
+        const passwordInput = interaction.fields.getTextInputValue('auth_password').trim();
+
+        console.log('🔐 [AUTH_REGISTER] Iniciando validação e consulta ao banco.');
         const result = await auth.registerUser({
           discordUserId: interaction.user.id,
           discordUsername: interaction.user.username,
@@ -970,33 +1076,37 @@ client.on(Events.InteractionCreate, async interaction => {
         });
 
         if (!result.ok) {
-          return interaction.reply({
-            content: `⚠️ ${result.message}`,
-            flags: MessageFlags.Ephemeral
-          });
+          console.warn('⚠️ [AUTH_REGISTER] Cadastro recusado pela validação/regra de negócio.');
+          return interaction.editReply({ content: `⚠️ ${result.message}` });
         }
 
-        return interaction.reply({
+        console.log('✅ [AUTH_REGISTER] Registro inserido e sessão iniciada.');
+        return interaction.editReply({
           content:
             `✅ ${result.message}\n` +
             'Deseja manter conectado nas próximas vezes? Escolha uma opção abaixo:',
-          components: [buildKeepConnectedMenu(true)],
-          flags: MessageFlags.Ephemeral
+          components: [buildKeepConnectedMenu(true)]
         });
       } catch (error) {
-        console.error('❌ Erro no registo de utilizador:', describeError(error));
-        return interaction.reply({
-          content: '❌ Erro ao concluir o registo. Tente novamente.',
-          flags: MessageFlags.Ephemeral
+        console.error('❌ [AUTH_REGISTER] Falha técnica no cadastro:', describeError(error));
+        return interaction.editReply({
+          content: '❌ Erro ao concluir o registo. A interação foi recebida, mas o banco não confirmou a operação. Tente novamente.'
+        }).catch(replyError => {
+          console.error('❌ [AUTH_REGISTER] Não foi possível atualizar a resposta:', describeError(replyError));
         });
       }
     }
 
     if (interaction.customId === 'login_modal') {
-      const emailInput = interaction.fields.getTextInputValue('auth_email').trim();
-      const passwordInput = interaction.fields.getTextInputValue('auth_password').trim();
+      // Evita que a latência do banco expire a interação do formulário.
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      console.log('🔐 [AUTH_LOGIN] Formulário recebido; confirmação enviada ao Discord.');
 
       try {
+        const emailInput = interaction.fields.getTextInputValue('auth_email').trim();
+        const passwordInput = interaction.fields.getTextInputValue('auth_password').trim();
+
+        console.log('🔐 [AUTH_LOGIN] Iniciando validação e consulta ao banco.');
         const result = await auth.loginUser({
           discordUserId: interaction.user.id,
           discordUsername: interaction.user.username,
@@ -1005,27 +1115,26 @@ client.on(Events.InteractionCreate, async interaction => {
         });
 
         if (!result.ok) {
-          return interaction.reply({
-            content: `⚠️ ${result.message}`,
-            flags: MessageFlags.Ephemeral
-          });
+          console.warn('⚠️ [AUTH_LOGIN] Login recusado pela validação/regra de negócio.');
+          return interaction.editReply({ content: `⚠️ ${result.message}` });
         }
 
-        const saved = await auth.getSavedLogin(interaction.user.id).catch(() => null);
+        const saved = await auth.getSavedLogin(interaction.user.id);
         const currentKeep = saved?.keep_connected !== false;
 
-        return interaction.reply({
+        console.log('✅ [AUTH_LOGIN] Login concluído e sessão consultada.');
+        return interaction.editReply({
           content:
             `✅ ${result.message}\n` +
             'Deseja manter conectado? Escolha uma opção abaixo:',
-          components: [buildKeepConnectedMenu(currentKeep)],
-          flags: MessageFlags.Ephemeral
+          components: [buildKeepConnectedMenu(currentKeep)]
         });
       } catch (error) {
-        console.error('❌ Erro no login de utilizador:', describeError(error));
-        return interaction.reply({
-          content: '❌ Erro ao realizar o login. Tente novamente.',
-          flags: MessageFlags.Ephemeral
+        console.error('❌ [AUTH_LOGIN] Falha técnica no login:', describeError(error));
+        return interaction.editReply({
+          content: '❌ Erro ao realizar o login. A interação foi recebida, mas não foi possível concluir a operação. Tente novamente.'
+        }).catch(replyError => {
+          console.error('❌ [AUTH_LOGIN] Não foi possível atualizar a resposta:', describeError(replyError));
         });
       }
     }
@@ -1363,11 +1472,133 @@ client.on(Events.InteractionCreate, async interaction => {
     } catch (error) {
       console.error('Erro ao gerar rascunho com pesquisa académica:', error);
 
+      const erroTexto = String(error?.message || '');
+      const indisponibilidade = /429|quota|RESOURCE_EXHAUSTED|rate.?limit|503|502|504|UNAVAILABLE|overloaded|temporarily unavailable|ECONNRESET|ETIMEDOUT/i.test(erroTexto);
       return interaction.editReply({
-        content:
-          '❌ Não foi possível gerar o rascunho ou pesquisar as fontes. ' +
-          'Tente novamente dentro de alguns minutos ou utilize um tema diferente.'
+        content: indisponibilidade
+          ? '⏸️ **A geração está temporariamente indisponível.** Sua solicitação não foi apresentada como concluída e nenhum arquivo foi gerado. Aguarde alguns minutos e tente novamente. Se o problema continuar, acompanhe o canal #status-do-bot.'
+          : '❌ **Não foi possível gerar o rascunho ou pesquisar as fontes.** Nenhum arquivo foi gerado. Tente novamente mais tarde ou revise o tema. Se o bot estiver indisponível, acompanhe o canal #status-do-bot.'
       });
+    }
+  }
+
+  if (interaction.commandName === 'meus_tccs') {
+    const allowed = await ensureAuthenticated(interaction);
+    if (!allowed) return;
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      const projetos = await academicLibrary.getUserProjects(interaction.user.id);
+      if (!projetos.length) {
+        return interaction.editReply('📚 Você ainda não tem projetos cadastrados. Use `/iniciar_tcc` para começar.');
+      }
+      const linhas = projetos.map(p => `**#${p.id} — ${String(p.title || 'Sem título').slice(0, 120)}**`).join('\n').slice(0, 1500);
+      return interaction.editReply('📚 **Seus projetos acadêmicos**\n' + linhas + '\n\nUse o número do projeto nos comandos `/pesquisar_fontes` e `/fichamento`.');
+    } catch (error) {
+      console.error('Erro ao listar projetos acadêmicos:', describeError(error));
+      return interaction.editReply('❌ Não foi possível consultar seus projetos agora.');
+    }
+  }
+
+  if (interaction.commandName === 'pesquisar_fontes') {
+    const allowed = await ensureAuthenticated(interaction);
+    if (!allowed) return;
+    const projectId = interaction.options.getInteger('projeto');
+    const tema = interaction.options.getString('tema');
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      const projeto = await academicLibrary.getOwnedProject(projectId, interaction.user.id);
+      if (!projeto) return interaction.editReply('🔒 Projeto não encontrado na sua conta.');
+      const fontes = await tccProjects.searchAcademicSources({
+        title: tema || projeto.title,
+        objective: projeto.objective || ''
+      }, 8);
+      if (!Array.isArray(fontes)) throw new Error('A pesquisa não retornou uma lista válida de fontes.');
+      let salvas = 0;
+      for (const fonte of fontes) {
+        await academicLibrary.saveSource(fonte, { projectId, addedBy: interaction.user.id });
+        salvas += 1;
+      }
+      const lista = fontes.map((f, i) =>
+        `**${i + 1}. ${String(f.titulo || '').slice(0, 180)}**\n` +
+        `${(f.autores || []).slice(0, 3).join('; ')} (${f.ano || 's.d.'}) · DOI: ${f.doi || 'não informado'}\n` +
+        `${f.urlPaginaArtigo || f.link || ''}`
+      ).join('\n\n').slice(0, 1500);
+      return interaction.editReply(`🔎 Pesquisa concluída: **${salvas} fonte(s) adicionadas ou atualizadas** na biblioteca do projeto #${projectId}.\n\n` + lista);
+    } catch (error) {
+      console.error('Erro ao pesquisar fontes:', describeError(error));
+      return interaction.editReply('❌ Não foi possível pesquisar e salvar as fontes. ' + String(error?.message || '').slice(0, 500));
+    }
+  }
+
+  if (interaction.commandName === 'bibliografia_tcc') {
+    const allowed = await ensureAuthenticated(interaction);
+    if (!allowed) return;
+    const projectId = interaction.options.getInteger('projeto');
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      const projeto = await academicLibrary.getOwnedProject(projectId, interaction.user.id);
+      if (!projeto) return interaction.editReply('🔒 Projeto não encontrado na sua conta.');
+      const fontes = await academicLibrary.listProjectBibliography(projectId, { limit: 8 });
+      if (!fontes.length) return interaction.editReply('📚 A biblioteca deste projeto ainda está vazia. Use `/pesquisar_fontes`.');
+      const linhas = fontes.map((f, i) =>
+        `**${i + 1}. ${String(f.title || '').slice(0, 150)}**\n` +
+        `${Array.isArray(f.authors) ? f.authors.slice(0, 3).join('; ') : ''} (${f.publication_year || 's.d.'})\n` +
+        `ABNT: ${String(f.reference_abnt || '').slice(0, 260)}\n` +
+        `Leitura: ${f.reading_status} · DOI: ${f.doi_normalized || 'não informado'}`
+      ).join('\n\n').slice(0, 1600);
+      return interaction.editReply(`📖 **Bibliografia — projeto #${projectId}**\n` + linhas);
+    } catch (error) {
+      console.error('Erro ao listar bibliografia:', describeError(error));
+      return interaction.editReply('❌ Não foi possível consultar a bibliografia.');
+    }
+  }
+
+  if (interaction.commandName === 'fichamento') {
+    const allowed = await ensureAuthenticated(interaction);
+    if (!allowed) return;
+    const projectId = interaction.options.getInteger('projeto');
+    const sourceId = interaction.options.getInteger('fonte');
+    const tipo = interaction.options.getString('tipo');
+    const titulo = interaction.options.getString('titulo') || '';
+    const conteudo = interaction.options.getString('conteudo');
+    const pagina = interaction.options.getString('pagina') || '';
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      const projeto = await academicLibrary.getOwnedProject(projectId, interaction.user.id);
+      if (!projeto) return interaction.editReply('🔒 Projeto não encontrado na sua conta.');
+      const fontes = await academicLibrary.listProjectSources(projectId, { limit: 100 });
+      if (sourceId && !fontes.some(f => Number(f.id) === sourceId)) {
+        return interaction.editReply('⚠️ Essa fonte não está vinculada à biblioteca do projeto.');
+      }
+      const nota = await academicLibrary.saveNote({
+        projectId, sourceId: sourceId || null, noteType: tipo,
+        title: titulo, content: conteudo, pageLabel: pagina,
+        createdBy: interaction.user.id
+      });
+      return interaction.editReply(`✅ ${tipo === 'fichamento' ? 'Fichamento' : 'Anotação'} salvo com sucesso. ID: #${nota.id}.`);
+    } catch (error) {
+      console.error('Erro ao salvar fichamento:', describeError(error));
+      return interaction.editReply('❌ Não foi possível salvar seu fichamento. ' + String(error?.message || '').slice(0, 300));
+    }
+  }
+
+  if (interaction.commandName === 'meus_fichamentos') {
+    const allowed = await ensureAuthenticated(interaction);
+    if (!allowed) return;
+    const projectId = interaction.options.getInteger('projeto');
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      const projeto = await academicLibrary.getOwnedProject(projectId, interaction.user.id);
+      if (!projeto) return interaction.editReply('🔒 Projeto não encontrado na sua conta.');
+      const notas = await academicLibrary.listNotes(projectId, { limit: 20 });
+      if (!notas.length) return interaction.editReply('📝 Ainda não há fichamentos neste projeto.');
+      const lista = notas.map((n, i) =>
+        `**${i + 1}. ${n.title || n.note_type}** · ${n.source_title || 'Sem fonte vinculada'}\n${String(n.content).slice(0, 450)}`
+      ).join('\n\n').slice(0, 1600);
+      return interaction.editReply(`📝 **Fichamentos do projeto #${projectId}**\n` + lista);
+    } catch (error) {
+      console.error('Erro ao consultar fichamentos:', describeError(error));
+      return interaction.editReply('❌ Não foi possível consultar os fichamentos.');
     }
   }
 
@@ -1434,7 +1665,7 @@ client.on(Events.InteractionCreate, async interaction => {
     }
   }
 
-  if (interaction.commandName === 'iniciar_tcc') {
+  if (['iniciar_tcc', 'iniciar_tcc_testes'].includes(interaction.commandName)) {
     const allowed = await ensureAuthenticated(interaction);
     if (!allowed) return;
 
@@ -1703,20 +1934,54 @@ client.on(Events.InteractionCreate, async interaction => {
 });
 
 // ======================================================
-// SERVIDOR HTTP (HEALTH-CHECK PARA O RENDER)
+// SERVIDOR HTTP (HEALTH-CHECK PARA O RAILWAY)
 // ======================================================
 
 const PORT = process.env.PORT || 3000;
 
 function validarTokenWorker(authorization, tokenEsperado) {
   if (!tokenEsperado || !authorization) return false;
-  const recebido = String(authorization).replace(/^Bearer\\s+/i, '');
+  const recebido = String(authorization).replace(/^Bearer\s+/i, '');
   const a = Buffer.from(recebido);
   const b = Buffer.from(String(tokenEsperado));
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 const server = http.createServer((req, res) => {
+  // Liveness: confirma que o processo HTTP está vivo. Não acoplar ao estado do Discord,
+  // pois uma reconexão transitória do gateway não deve fazer o Railway reiniciar o serviço.
+  if ((req.method === 'GET' || req.method === 'HEAD') && req.url === '/healthz') {
+    const payload = JSON.stringify({
+      status: 'online',
+      discordReady: client.isReady(),
+      service: process.env.RAILWAY_SERVICE_NAME || 'Assistente-TCC-ABNT',
+      timestamp: new Date().toISOString()
+    });
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store'
+    });
+    res.end(req.method === 'HEAD' ? undefined : payload);
+    return;
+  }
+
+  // Readiness separado: útil para diagnóstico, mas não usado como liveness pelo Railway.
+  if ((req.method === 'GET' || req.method === 'HEAD') && req.url === '/readyz') {
+    const pronto = client.isReady();
+    const payload = JSON.stringify({
+      status: pronto ? 'ready' : 'waiting_for_discord',
+      discordReady: pronto,
+      timestamp: new Date().toISOString()
+    });
+    res.writeHead(pronto ? 200 : 503, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...(pronto ? {} : { 'Retry-After': '15' })
+    });
+    res.end(req.method === 'HEAD' ? undefined : payload);
+    return;
+  }
+
   if (req.method === 'POST' && req.url === '/internal/queue/tick') {
     const tokenEsperado = process.env.QUEUE_WORKER_TOKEN;
     if (!tokenEsperado) {
