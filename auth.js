@@ -49,7 +49,7 @@ async function initAuth() {
   `);
 
   await db.query(`
-    DO $$
+    DO $
     BEGIN
       IF EXISTS (
         SELECT 1
@@ -60,7 +60,16 @@ async function initAuth() {
         ALTER TABLE tcc_users ALTER COLUMN login_user DROP NOT NULL;
       END IF;
     END
-    $$;
+    $;
+  `);
+
+  // Sessões não persistentes são encerradas quando o bot reinicia.
+  // Quem escolheu "manter conectado = Sim" continua autenticado.
+  await db.query(`
+    UPDATE tcc_users
+    SET is_logged_in = FALSE
+    WHERE keep_connected = FALSE
+      AND is_logged_in = TRUE
   `);
 
   console.log('🔐 Tabela de utilizadores (tcc_users) verificada.');
