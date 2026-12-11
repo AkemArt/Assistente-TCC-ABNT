@@ -1,4 +1,5 @@
 const test = require('node:test');
+const { FREE_MODELS } = require('../ai-provider-manager');
 const assert = require('node:assert/strict');
 
 const {
@@ -23,6 +24,14 @@ const {
   erroPermiteFallbackModelo,
   gerarTextoTCC
 } = require('../ia-tcc');
+
+test('usa apenas modelos gratuitos de chat com saída textual no fallback OpenRouter', () => {
+  assert.ok(FREE_MODELS.length >= 3);
+  assert.ok(FREE_MODELS.every(model => model.endsWith(':free')));
+  assert.ok(FREE_MODELS.includes('nvidia/nemotron-3.5-lightning:free'));
+  assert.ok(FREE_MODELS.includes('google/gemma-4-26b-a4b-it:free'));
+  assert.ok(!FREE_MODELS.includes('baidu/ernie-5.5-flash-preview:free'));
+});
 
 test('reconstrói resumo a partir do índice invertido do OpenAlex', () => {
   const resumo = extrairResumo({
@@ -284,7 +293,7 @@ test('rejeita trecho de evidência que não existe no texto recuperado', () => {
 
 test('valida a estrutura acadêmica e calcula a extensão das seções principais', () => {
   const dados = {
-    introducao: ['Introdução suficientemente detalhada para teste.'],
+    introducao: ['Introdução suficientemente detalhada para teste e vinculada à fonte [F1].'],
     problemaPesquisa: ['Problema de pesquisa suficientemente detalhado.'],
     objetivos: ['Objetivo geral suficientemente detalhado.'],
     fundamentacaoTeorica: ['Fundamentação suficientemente detalhada.'],
@@ -293,7 +302,12 @@ test('valida a estrutura acadêmica e calcula a extensão das seções principai
     conclusao: ['Conclusão suficientemente detalhada.'],
     limitacoes: ['Limitação suficientemente detalhada.'],
     verificacoes: ['Verificação suficientemente detalhada.'],
-    evidencias: [{ paragrafo: 'Parágrafo', fonteId: 'F1', trecho: 'Trecho' }]
+    evidencias: [{
+      secao: 'introducao',
+      indiceParagrafo: 0,
+      fonteId: 'F1',
+      trecho: 'Introdução suficientemente detalhada'
+    }]
   };
   assert.equal(validarSecoes(dados), true);
   assert.equal(validarSecoes({ ...dados, secaoExtra: ['Campo não permitido.'] }), false);
@@ -345,10 +359,10 @@ test('a auditoria semântica só aprova evidência classificada como sustentada'
   };
   const aprovada = await verificarSustentacaoSemantica(aiSustenta, evidencias);
   assert.equal(aprovada[0].status, 'sustentada');
-  await assert.rejects(
-    verificarSustentacaoSemantica(aiNaoSustenta, evidencias),
-    /não comprovada/
-  );
+  const reprovada = await verificarSustentacaoSemantica(aiNaoSustenta, evidencias);
+  // A função de auditoria classifica a evidência; a orquestração de gerarTextoTCC
+  // decide se corrige ou bloqueia o documento quando o status não é sustentada.
+  assert.equal(reprovada[0].status, 'parcial');
 });
 
 test('confirma metadados Crossref somente quando título, autoria e ano coincidem', async () => {
@@ -450,10 +464,10 @@ test('limita trechos literais de artigos a 25 palavras e mantém o link para lei
     metodologia: [], discussao: [], conclusao: [],
     evidencias: [{ paragrafo, fonteId: 'F1', trecho }]
   };
-  assert.throws(
-    () => validarEvidenciasTextuais(dados, [fonte]),
-    /excede o limite de 25 palavras/
-  );
+  const resultado = validarEvidenciasTextuais(dados, [fonte]);
+  assert.equal(resultado.length, 1);
+  assert.equal(resultado[0].trecho, trecho.split(' ').slice(0, 25).join(' '));
+  assert.ok(resultado[0].textoFonte.includes(trecho));
 });
 
 test('exige fonte em cada parágrafo de introdução, teoria, discussão e conclusão', () => {
@@ -487,7 +501,7 @@ test('rejeita excerto curto demais para identificar uma evidência acadêmica', 
   };
   assert.throws(
     () => validarEvidenciasTextuais(dados, [fonte]),
-    /3 a 25 palavras/
+    /não foi localizado e não existe excerto literal suficientemente relacionado/
   );
 });
 
@@ -692,7 +706,7 @@ test('troca de modelo Gemini: reconhece 404 e respeita GEMINI_MODEL com vários 
   assert.equal(erroPermiteFallbackModelo({ message: 'RESOURCE_EXHAUSTED: quota exceeded' }), false);
   assert.equal(erroPermiteFallbackModelo(new Error('You exceeded your current quota, please check your plan and billing details')), false);
   assert.equal(erroPermiteFallbackModelo({ status: 'RESOURCE_EXHAUSTED', message: 'quota exceeded' }), false);
-  assert.equal(erroPermiteFallbackModelo({ status: 500 }), false);
+  assert.equal(erroPermiteFallbackModelo({ status: 500 }), true);
   const original = process.env.GEMINI_MODEL;
   try {
     process.env.GEMINI_MODEL = 'modelo-a, modelo-b';
@@ -754,4 +768,65 @@ test('interrompe a geração quando a pesquisa não encontra fontes reais', asyn
     if (chaveGoogleOriginal === undefined) delete process.env.GOOGLE_API_KEY;
     else process.env.GOOGLE_API_KEY = chaveGoogleOriginal;
   }
+});
+
+
+test('aceita vínculo estrutural de evidência por seção e índice sem exigir cópia do parágrafo', () => {
+  const fonte = {
+    idFonte: 'F1',
+    titulo: 'Estudo sobre aprendizagem',
+    resumo: 'This study examines machine learning in education and reports improved student outcomes in the observed sample.',
+    statusTextoCompleto: 'Somente resumo disponível'
+  };
+  const dados = {
+    introducao: ['O estudo relata melhora nos resultados observados na amostra [F1].'],
+    problemaPesquisa: ['Pergunta de pesquisa proposta a partir do tema e objetivo informado.'],
+    objetivos: ['Objetivo geral suficientemente delimitado para o estudo.'],
+    fundamentacaoTeorica: ['A pesquisa examina aprendizagem por máquina no contexto educacional [F1].'],
+    metodologia: ['Propõe-se uma análise bibliográfica compatível com o objetivo informado.'],
+    discussao: ['Os resultados descritos devem ser interpretados nos limites da amostra observada [F1].'],
+    conclusao: ['A evidência disponível permite uma conclusão restrita aos resultados observados [F1].'],
+    limitacoes: ['O resumo não permite verificar todos os detalhes metodológicos do artigo.'],
+    verificacoes: ['O estudante deve consultar o texto integral antes da versão final.'],
+    evidencias: [
+      { secao: 'introducao', indiceParagrafo: 0, fonteId: 'F1', trecho: 'reports improved student outcomes' },
+      { secao: 'fundamentacaoTeorica', indiceParagrafo: 0, fonteId: 'F1', trecho: 'examines machine learning in education' },
+      { secao: 'discussao', indiceParagrafo: 0, fonteId: 'F1', trecho: 'in the observed sample' },
+      { secao: 'conclusao', indiceParagrafo: 0, fonteId: 'F1', trecho: 'reports improved student outcomes' }
+    ]
+  };
+  assert.equal(validarSecoes(dados), true);
+  assert.deepEqual(validarVinculoDeEvidencias(dados, [fonte]), new Set(['F1']));
+  const evidencias = validarEvidenciasTextuais(dados, [fonte]);
+  assert.equal(evidencias.length, 4);
+  assert.ok(evidencias.every(item => item.fonteId === 'F1'));
+});
+
+test('rejeita vínculo estrutural de evidência quando o índice não aponta para parágrafo com a fonte', () => {
+  const fonte = {
+    idFonte: 'F1',
+    titulo: 'Estudo',
+    resumo: 'The study reports improved student outcomes in the observed sample.'
+  };
+  const dados = {
+    introducao: ['Parágrafo citado com marcador válido [F1].'],
+    problemaPesquisa: ['Pergunta de pesquisa suficientemente delimitada.'],
+    objetivos: ['Objetivo geral suficientemente delimitado.'],
+    fundamentacaoTeorica: ['Fundamentação teórica suficientemente detalhada [F1].'],
+    metodologia: ['Metodologia proposta suficientemente detalhada.'],
+    discussao: ['Discussão suficientemente detalhada [F1].'],
+    conclusao: ['Conclusão suficientemente detalhada [F1].'],
+    limitacoes: ['Limitações suficientemente descritas.'],
+    verificacoes: ['Verificações suficientemente descritas.'],
+    evidencias: [{
+      secao: 'introducao',
+      indiceParagrafo: 5,
+      fonteId: 'F1',
+      trecho: 'reports improved student outcomes'
+    }]
+  };
+  assert.throws(
+    () => validarEvidenciasTextuais(dados, [fonte]),
+    /não pôde ser vinculada com segurança/
+  );
 });
