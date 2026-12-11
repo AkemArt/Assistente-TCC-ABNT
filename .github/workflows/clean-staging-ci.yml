@@ -1,0 +1,45 @@
+name: CI - Reconstrução limpa
+
+on:
+  push:
+    branches:
+      - rebuild/clean-staging-baseline-2026-12
+  pull_request:
+    branches:
+      - rebuild/clean-staging-baseline-2026-12
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clean-staging-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Instalar dependências
+        run: npm ci --no-audit --no-fund
+      - name: Verificar sintaxe
+        run: |
+          node --check bot.js
+          node --check auth.js
+          node --check database.js
+          node --check ia-tcc.js
+          node --check pesquisa-academica.js
+          node --check tcc-projects.js
+          node --check tcc-queue-worker.js
+          node --check ai-provider-manager.js
+          node --check tcc-academic-library.js
+      - name: Executar testes automatizados
+        run: npm test
