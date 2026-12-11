@@ -324,3 +324,22 @@ test('recompõe palavra hifenizada na quebra de linha ao extrair trecho literal 
   const trechoExtraido = selecionarTrechoLiteralDaFonte(paragrafo, textoCompleto);
   assert.match(trechoExtraido, /aprendizagem colaborativa melhora/);
 });
+
+
+test('preserva os vínculos originais quando a IA omite ou troca marcadores na correção', () => {
+  const { preservarMarcadoresOriginais } = require('../ia-tcc');
+  const original = 'A primeira afirmação é apoiada por uma fonte. [F1] [F3]';
+  const corrigido = 'A formulação revisada removeu os IDs e introduziu outro. [F2]';
+  const resultado = preservarMarcadoresOriginais(corrigido, original);
+
+  assert.equal(resultado, 'A formulação revisada removeu os IDs e introduziu outro. [F1] [F3]');
+  assert.deepEqual([...new Set(resultado.match(/\[F\d+\]/g) || [])], ['[F1]', '[F3]']);
+});
+
+test('não inventa marcadores quando o parágrafo original não possui fontes', () => {
+  const { preservarMarcadoresOriginais } = require('../ia-tcc');
+  assert.equal(
+    preservarMarcadoresOriginais('Texto revisado. [F9]', 'Texto original sem fonte.'),
+    'Texto revisado.'
+  );
+});
