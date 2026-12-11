@@ -50,6 +50,7 @@ const client = new Client({
 
 const cooldown = new Map();
 const pendingTccProjects = new Map();
+let authInitialization = Promise.resolve();
 
 function describeError(error) {
   // Preserva a causa técnica para diagnóstico, removendo credenciais e tokens.
@@ -494,6 +495,7 @@ async function syncSlashCommands(client) {
 
 async function ensureAuthenticated(interaction) {
   try {
+    await authInitialization;
     const status = await auth.isUserLoggedIn(interaction.user.id);
     if (status.loggedIn) {
       return true;
@@ -643,8 +645,9 @@ client.once(Events.ClientReady, () => {
 
   syncSlashCommands(client);
 
-  auth.initAuth().catch(error => {
-    console.error('❌ Falha ao preparar tabela de utilizadores:', error);
+  authInitialization = auth.initAuth().catch(error => {
+    console.error('❌ Falha ao preparar tabela de utilizadores:', describeError(error));
+    throw error;
   });
 
   feedback.initFeedback().catch(error => {
@@ -841,6 +844,7 @@ client.on(Events.InteractionCreate, async interaction => {
       const enabled = selectedValue === 'sim';
 
       try {
+        await authInitialization;
         const updated = await auth.setKeepConnected(interaction.user.id, enabled);
         if (!updated) {
           return interaction.editReply({
@@ -1072,6 +1076,7 @@ client.on(Events.InteractionCreate, async interaction => {
       console.log('🔐 [AUTH_REGISTER] Formulário recebido; confirmação enviada ao Discord.');
 
       try {
+        await authInitialization;
         const emailInput = interaction.fields.getTextInputValue('auth_email').trim();
         const passwordInput = interaction.fields.getTextInputValue('auth_password').trim();
 
@@ -1111,6 +1116,7 @@ client.on(Events.InteractionCreate, async interaction => {
       console.log('🔐 [AUTH_LOGIN] Formulário recebido; confirmação enviada ao Discord.');
 
       try {
+        await authInitialization;
         const emailInput = interaction.fields.getTextInputValue('auth_email').trim();
         const passwordInput = interaction.fields.getTextInputValue('auth_password').trim();
 
@@ -1352,6 +1358,7 @@ client.on(Events.InteractionCreate, async interaction => {
   if (interaction.commandName === 'logout') {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
+      await authInitialization;
       await auth.logoutUser(interaction.user.id);
       return interaction.editReply('👋 Sessão encerrada e modo manter conectado desativado.');
     } catch (error) {
@@ -1363,6 +1370,7 @@ client.on(Events.InteractionCreate, async interaction => {
   if (interaction.commandName === 'manter_conectado') {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
+      await authInitialization;
       const saved = await auth.getSavedLogin(interaction.user.id);
       if (!saved) {
         return interaction.editReply('⚠️ Ainda não tem conta registada. Use `/cadastrar` primeiro.');
