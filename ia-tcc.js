@@ -392,6 +392,16 @@ function selecionarTrechosRelevantes(texto, tema, objetivo, limite = 12000) {
     .join('\n\n');
 }
 
+function preservarMarcadoresOriginais(paragrafoCorrigido, paragrafoOriginal) {
+  // Marcadores [F#] são IDs internos: a IA não pode criar, trocar ou remover vínculos.
+  const marcadores = [...new Set(String(paragrafoOriginal || '').match(/\[F\d+\]/g) || [])];
+  const texto = String(paragrafoCorrigido || '')
+    .replace(/\[F\d+\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return marcadores.length ? texto + ' ' + marcadores.join(' ') : texto;
+}
+
 function normalizarParagrafoEvidencia(paragrafo) {
   // O modelo pode omitir ou reposicionar o marcador [F#] ao repetir o parágrafo
   // no objeto de evidência. O vínculo com a fonte continua sendo validado à parte.
@@ -1374,7 +1384,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
         'Para cada parágrafo, reformule a afirmação para que seja estritamente sustentada pelo material fornecido; se isso não for possível, transforme-a em limitação explícita, sem alegar resultado não comprovado.',
         'Preserve exatamente os marcadores [F#] existentes no parágrafo. Não acrescente fontes, autores, resultados, números ou fatos.',
         'Retorne somente JSON válido no formato: {"correcoes":[{"secao":"introducao","indiceParagrafo":0,"paragrafo":"texto integral revisado mantendo os marcadores [F#]","evidencias":[{"fonteId":"F1","trecho":"trecho literal contínuo de 3 a 25 palavras copiado do material fornecido"}]}]}.',
-        'Inclua uma correção para cada parágrafo listado e uma evidência para cada marcador [F#] desse parágrafo. Se a afirmação não puder ser sustentada, use redação de limitação e não mantenha marcador de fonte como sustentação; nesse caso, informe "sem_evidencias" como array vazio e não invente conteúdo.',
+        'Inclua uma correção para cada parágrafo listado e uma evidência literal para cada fonte originalmente vinculada. Nunca remova, troque ou invente marcadores [F#]. Se a afirmação original não for sustentada, substitua-a por uma formulação conservadora apoiada pelo material da mesma fonte; a aplicação preservará os marcadores originais e fará nova auditoria semântica.',
         'Cada trecho precisa existir literalmente no material da fonte correspondente. A aplicação verificará isso novamente.',
         'PARÁGRAFOS REPROVADOS E MATERIAL DISPONÍVEL:',
         JSON.stringify([...gruposCorrecao.values()].map(grupo => ({
@@ -1463,10 +1473,11 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
             !Array.isArray(correcao.evidencias)) {
           throw new Error('A correção pontual retornou um parágrafo ou conjunto de evidências inválido. Nenhum documento foi liberado.');
         }
+        const paragrafoCorrigido = preservarMarcadoresOriginais(correcao.paragrafo, original.paragrafo);
         const marcadoresOriginais = [...new Set(original.paragrafo.match(/\[F\d+\]/g) || [])].sort();
-        const marcadoresNovos = [...new Set(correcao.paragrafo.match(/\[F\d+\]/g) || [])].sort();
+        const marcadoresNovos = [...new Set(paragrafoCorrigido.match(/\[F\d+\]/g) || [])].sort();
         if (JSON.stringify(marcadoresOriginais) !== JSON.stringify(marcadoresNovos)) {
-          throw new Error('A correção tentou alterar os vínculos de fontes do parágrafo. Nenhum documento foi liberado.');
+          throw new Error('Não foi possível preservar os vínculos originais de fontes do parágrafo. Nenhum documento foi liberado.');
         }
         const fontesInformadas = [...new Set(correcao.evidencias.map(item => String(item?.fonteId || '')))].sort();
         const fontesEsperadas = marcadoresNovos.map(marcador => 'F' + Number(marcador.match(/\d+/)[0])).sort();
@@ -1474,7 +1485,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
           throw new Error('A correção não preservou uma evidência para cada fonte citada. Nenhum documento foi liberado.');
         }
 
-        parsed[correcao.secao][correcao.indiceParagrafo] = correcao.paragrafo;
+        parsed[correcao.secao][correcao.indiceParagrafo] = paragrafoCorrigido;
         parsed.evidencias = parsed.evidencias.filter(item => {
           if (item?.secao === correcao.secao && Number(item?.indiceParagrafo) === correcao.indiceParagrafo) return false;
           if (item?.idParagrafo === chave) return false;
@@ -1492,7 +1503,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
               String(item.fonteId) === String(evidencia?.fonteId)
             );
             trechoValidado = fonteOriginal
-              ? selecionarTrechoLiteralDaFonte(correcao.paragrafo, fonteOriginal.textoDisponivel, 25)
+              ? selecionarTrechoLiteralDaFonte(paragrafoCorrigido, fonteOriginal.textoDisponivel, 25)
               : null;
             if (!trechoValidado || contarPalavrasTexto(trechoValidado) < 3 ||
                 contarPalavrasTexto(trechoValidado) > 25) {
@@ -1507,7 +1518,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
             secao: correcao.secao,
             indiceParagrafo: correcao.indiceParagrafo,
             fonteId: evidencia.fonteId,
-            paragrafo: correcao.paragrafo.replace(/\[F\d+\]/g, '').trim(),
+            paragrafo: paragrafoCorrigido.replace(/\[F\d+\]/g, '').trim(),
             trecho: trechoValidado
           });
         }
@@ -1762,6 +1773,7 @@ module.exports = {
   validarVinculoDeEvidencias,
   validarEvidenciasTextuais,
   selecionarTrechoLiteralDaFonte,
+  preservarMarcadoresOriginais,
   validarSecoes,
   diagnosticarSecoes,
   contarPalavrasSecoes,
