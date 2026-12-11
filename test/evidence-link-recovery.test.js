@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { validarEvidenciasTextuais } = require('../ia-tcc');
+const { validarEvidenciasTextuais, selecionarTrechoLiteralDaFonte } = require('../ia-tcc');
 
 const fonte = {
   idFonte: 'F1',
@@ -334,7 +334,7 @@ test('recompõe palavra hifenizada na quebra de linha ao extrair trecho literal 
     [{ ...fonte, textoCompleto }]
   );
   assert.equal(resultado.length, 1);
-  assert.ok(normalizarParaTeste(resultado[0].trecho).includes('aprendizagem'));
+  const trechoExtraido = selecionarTrechoLiteralDaFonte(paragrafo, textoCompleto);\n  assert.match(trechoExtraido, /aprendizagem colaborativa melhora/);
 });
 
 function normalizarParaTeste(texto) {
