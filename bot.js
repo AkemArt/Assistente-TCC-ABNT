@@ -363,11 +363,11 @@ function buildImprovementButton(feedbackId) {
 function getSlashCommands() {
   return [
     new SlashCommandBuilder()
-      .setName('cadastrar')
+      .setName('cadastrar_testes')
       .setDescription('Criar conta com e-mail e senha de 8 números'),
 
     new SlashCommandBuilder()
-      .setName('login')
+      .setName('login_testes')
       .setDescription('Entrar na sua conta com e-mail e senha de 8 números'),
 
     new SlashCommandBuilder()
@@ -503,8 +503,8 @@ async function ensureAuthenticated(interaction) {
 
     const msg =
       status.reason === 'not_registered'
-        ? '🔒 Para usar este comando, faça primeiro o seu registo com `/cadastrar`.'
-        : '🔒 A sua sessão foi encerrada. Faça `/login` para continuar.';
+        ? '🔒 Para usar este comando, faça primeiro o seu registo com `/cadastrar_testes`.'
+        : '🔒 A sua sessão foi encerrada. Faça `/login_testes` para continuar.';
 
     if (interaction.deferred) {
       await interaction.editReply({ content: msg }).catch(() => {});
@@ -848,7 +848,7 @@ client.on(Events.InteractionCreate, async interaction => {
         const updated = await auth.setKeepConnected(interaction.user.id, enabled);
         if (!updated) {
           return interaction.editReply({
-            content: '⚠️ Ainda não tem conta registada. Use `/cadastrar` primeiro.',
+            content: '⚠️ Ainda não tem conta registada. Use `/cadastrar_testes` primeiro.',
             components: []
           });
         }
@@ -1293,7 +1293,7 @@ client.on(Events.InteractionCreate, async interaction => {
     }
   }
 
-  if (interaction.commandName === 'cadastrar') {
+  if (interaction.commandName === 'cadastrar_testes') {
     const modal = new ModalBuilder()
       .setCustomId('cadastrar_modal')
       .setTitle('Registo • Assistente TCC');
@@ -1324,7 +1324,7 @@ client.on(Events.InteractionCreate, async interaction => {
     return interaction.showModal(modal);
   }
 
-  if (interaction.commandName === 'login') {
+  if (interaction.commandName === 'login_testes') {
     // Não consultar o banco antes de abrir o modal: a resposta inicial do Discord expira em 3 s.
     const modal = new ModalBuilder()
       .setCustomId('login_modal')
@@ -1373,7 +1373,7 @@ client.on(Events.InteractionCreate, async interaction => {
       await authInitialization;
       const saved = await auth.getSavedLogin(interaction.user.id);
       if (!saved) {
-        return interaction.editReply('⚠️ Ainda não tem conta registada. Use `/cadastrar` primeiro.');
+        return interaction.editReply('⚠️ Ainda não tem conta registada. Use `/cadastrar_testes` primeiro.');
       }
 
       return interaction.editReply({
