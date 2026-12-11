@@ -1714,7 +1714,7 @@ module.exports = {
   ordenarFontesBibliografia,
   aplicarSufixosAno,
   validarVinculoDeEvidencias,
-  validarEvidenciasTextuais,
+  validarEvidenciasTextuais,\n  selecionarTrechoLiteralDaFonte,
   validarSecoes,
   diagnosticarSecoes,
   contarPalavrasSecoes,
