@@ -504,7 +504,9 @@ async function ensureAuthenticated(interaction) {
         ? '🔒 Para usar este comando, faça primeiro o seu registo com `/cadastrar`.'
         : '🔒 A sua sessão foi encerrada. Faça `/login` para continuar.';
 
-    if (interaction.deferred || interaction.replied) {
+    if (interaction.deferred) {
+      await interaction.editReply({ content: msg }).catch(() => {});
+    } else if (interaction.replied) {
       await interaction.followUp({ content: msg, flags: MessageFlags.Ephemeral }).catch(() => {});
     } else {
       await interaction.reply({ content: msg, flags: MessageFlags.Ephemeral });
@@ -512,7 +514,11 @@ async function ensureAuthenticated(interaction) {
     return false;
   } catch (error) {
     console.error('❌ Erro ao verificar sessão do utilizador:', describeError(error));
-    if (!interaction.deferred && !interaction.replied) {
+    if (interaction.deferred) {
+      await interaction.editReply({ content: '❌ Não foi possível verificar o seu estado de login agora.' }).catch(() => {});
+    } else if (interaction.replied) {
+      await interaction.followUp({ content: '❌ Não foi possível verificar o seu estado de login agora.', flags: MessageFlags.Ephemeral }).catch(() => {});
+    } else {
       await interaction.reply({
         content: '❌ Não foi possível verificar o seu estado de login agora.',
         flags: MessageFlags.Ephemeral
@@ -1140,6 +1146,8 @@ client.on(Events.InteractionCreate, async interaction => {
     }
 
     if (interaction.customId === 'iniciar_tcc_modal') {
+      // Confirma o modal antes da consulta ao Neon para respeitar o limite de 3 s do Discord.
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const allowed = await ensureAuthenticated(interaction);
       if (!allowed) return;
 
@@ -1164,10 +1172,9 @@ client.on(Events.InteractionCreate, async interaction => {
         if (Date.now() - value.createdAt > 15 * 60 * 1000) pendingTccProjects.delete(key);
       }
 
-      return interaction.reply({
+      return interaction.editReply({
         content: '📄 **Quantas páginas você deseja para o seu TCC?**\nA quantidade escolhida orientará a extensão do texto. A paginação final pode variar conforme a formatação, tabelas e referências.',
-        components: [buildTccPageCountMenu(customId)],
-        flags: MessageFlags.Ephemeral
+        components: [buildTccPageCountMenu(customId)]
       });
     }
 
@@ -1310,9 +1317,7 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 
   if (interaction.commandName === 'login') {
-    const saved = await auth.getSavedLogin(interaction.user.id).catch(() => null);
-    const defaultEmail = saved?.saved_email || saved?.email || '';
-
+    // Não consultar o banco antes de abrir o modal: a resposta inicial do Discord expira em 3 s.
     const modal = new ModalBuilder()
       .setCustomId('login_modal')
       .setTitle('Login • Assistente TCC');
@@ -1324,10 +1329,6 @@ client.on(Events.InteractionCreate, async interaction => {
       .setMinLength(5)
       .setMaxLength(160)
       .setRequired(true);
-
-    if (defaultEmail) {
-      emailInput.setValue(defaultEmail);
-    }
 
     const passwordInput = new TextInputBuilder()
       .setCustomId('auth_password')
@@ -1666,9 +1667,7 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 
   if (['iniciar_tcc', 'iniciar_tcc_testes'].includes(interaction.commandName)) {
-    const allowed = await ensureAuthenticated(interaction);
-    if (!allowed) return;
-
+    // A autenticação é validada no envio do modal, após deferReply, para evitar timeout do Discord.
     const modal = new ModalBuilder()
       .setCustomId('iniciar_tcc_modal')
       .setTitle('Novo projeto de TCC');
