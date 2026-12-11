@@ -1400,12 +1400,58 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
       }, 'correção pontual de afirmações sem sustentação científica');
 
       let correcoesRecebidas;
+      let objetoCorrecao;
+      const textoCorrecaoOriginal = limparJson(respostaCorrecao && respostaCorrecao.text);
       try {
-        const objetoCorrecao = JSON.parse(limparJson(respostaCorrecao && respostaCorrecao.text));
-        correcoesRecebidas = objetoCorrecao && objetoCorrecao.correcoes;
-      } catch {
-        throw new Error('A correção pontual das afirmações retornou JSON inválido. Nenhum documento foi liberado.');
+        objetoCorrecao = JSON.parse(textoCorrecaoOriginal);
+      } catch (erroJsonOriginal) {
+        // Respostas estruturadas do modelo podem vir truncadas ou com sintaxe
+        // inválida mesmo em modo application/json. Tenta uma única reconstrução
+        // curta, preservando o conteúdo e sem relaxar nenhuma validação posterior.
+        console.warn('⚠️ JSON inválido na correção pontual; solicitando uma reconstrução estruturada.', {
+          finishReason: respostaCorrecao?.finishReason || null,
+          completionTokens: respostaCorrecao?.usage?.completion_tokens ?? null,
+          tamanhoResposta: textoCorrecaoOriginal.length,
+          erro: erroJsonOriginal.message
+        });
+        const respostaCorrecaoReparada = await gerarConteudoGeminiComRetry(ai, {
+          contents: [
+            'Corrija exclusivamente a sintaxe JSON da resposta anterior e devolva um objeto JSON válido.',
+            'O formato obrigatório é {"correcoes":[{"secao":"nome exato da seção","indiceParagrafo":0,"paragrafo":"texto integral revisado","evidencias":[{"fonteId":"F1","trecho":"trecho literal"}]}]}.',
+            'Preserve exatamente os textos, índices, fontes, marcadores e trechos que já constam da resposta anterior. Não invente, não acrescente e não remova conteúdo. Escape corretamente aspas e quebras de linha. Não use markdown nem texto fora do JSON.',
+            'RESPOSTA ANTERIOR:',
+            textoCorrecaoOriginal,
+            'FORMATO E DADOS ESPERADOS:',
+            JSON.stringify([...gruposCorrecao.values()].map(grupo => ({
+              secao: grupo.secao,
+              indiceParagrafo: grupo.indiceParagrafo,
+              marcadores: [...new Set(grupo.paragrafo.match(/\\[F\\d+\\]/g) || [])],
+              fontes: grupo.fontesReprovadas.map(item => ({
+                fonteId: item.fonteId,
+                materialDisponivel: item.textoDisponivel
+              }))
+            })))
+          ].join('\\n'),
+          config: {
+            responseMimeType: 'application/json',
+            temperature: 0,
+            maxOutputTokens: 4096
+          }
+        }, 'reparação do JSON da correção pontual');
+        const textoReparado = limparJson(respostaCorrecaoReparada && respostaCorrecaoReparada.text);
+        try {
+          objetoCorrecao = JSON.parse(textoReparado);
+        } catch (erroReparo) {
+          console.error('❌ JSON da correção pontual continuou inválido após reconstrução:', {
+            finishReason: respostaCorrecaoReparada?.finishReason || null,
+            completionTokens: respostaCorrecaoReparada?.usage?.completion_tokens ?? null,
+            tamanhoResposta: textoReparado.length,
+            erro: erroReparo.message
+          });
+          throw new Error('A correção pontual retornou JSON inválido mesmo após uma tentativa de reparação. Nenhum documento foi liberado.');
+        }
       }
+      correcoesRecebidas = objetoCorrecao && objetoCorrecao.correcoes;
       if (!Array.isArray(correcoesRecebidas) || correcoesRecebidas.length !== gruposCorrecao.size) {
         throw new Error('A correção pontual não retornou todos os parágrafos reprovados. Nenhum documento foi liberado.');
       }
