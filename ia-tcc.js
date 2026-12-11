@@ -1415,51 +1415,80 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
       try {
         objetoCorrecao = JSON.parse(textoCorrecaoOriginal);
       } catch (erroJsonOriginal) {
-        // Respostas estruturadas do modelo podem vir truncadas ou com sintaxe
-        // inválida mesmo em modo application/json. Tenta uma única reconstrução
-        // curta, preservando o conteúdo e sem relaxar nenhuma validação posterior.
-        console.warn('⚠️ JSON inválido na correção pontual; solicitando uma reconstrução estruturada.', {
+        // Uma resposta grande pode ser truncada mesmo em modo JSON.
+        // Em vez de pedir ao modelo para reconstruir um bloco potencialmente
+        // incompleto, refazemos a correção em chamadas pequenas, uma por parágrafo.
+        console.warn('⚠️ JSON inválido na correção pontual; dividindo a recuperação por parágrafo.', {
           finishReason: respostaCorrecao?.finishReason || null,
           completionTokens: respostaCorrecao?.usage?.completion_tokens ?? null,
           tamanhoResposta: textoCorrecaoOriginal.length,
-          erro: erroJsonOriginal.message
+          erro: erroJsonOriginal.message,
+          quantidadeParagrafos: gruposCorrecao.size
         });
-        const respostaCorrecaoReparada = await gerarConteudoGeminiComRetry(ai, {
-          contents: [
-            'Corrija exclusivamente a sintaxe JSON da resposta anterior e devolva um objeto JSON válido.',
-            'O formato obrigatório é {"correcoes":[{"secao":"nome exato da seção","indiceParagrafo":0,"paragrafo":"texto integral revisado","evidencias":[{"fonteId":"F1","trecho":"trecho literal"}]}]}.',
-            'Preserve exatamente os textos, índices, fontes, marcadores e trechos que já constam da resposta anterior. Não invente, não acrescente e não remova conteúdo. Escape corretamente aspas e quebras de linha. Não use markdown nem texto fora do JSON.',
-            'RESPOSTA ANTERIOR:',
-            textoCorrecaoOriginal,
-            'FORMATO E DADOS ESPERADOS:',
-            JSON.stringify([...gruposCorrecao.values()].map(grupo => ({
+
+        const correcoesReparadas = [];
+        for (const grupo of gruposCorrecao.values()) {
+          const entradaIndividual = {
+            secao: grupo.secao,
+            indiceParagrafo: grupo.indiceParagrafo,
+            paragrafoOriginal: grupo.paragrafo,
+            marcadoresOriginais: [...new Set(grupo.paragrafo.match(/\[F\d+\]/g) || [])],
+            fontes: grupo.fontesReprovadas.map(item => ({
+              fonteId: item.fonteId,
+              statusAuditoria: item.status,
+              motivo: item.motivoDaAuditoria,
+              textoLiteralDisponivel: item.textoDisponivel
+            }))
+          };
+          const promptIndividual = [
+            'Você é revisor acadêmico. Gere uma correção nova para SOMENTE este parágrafo.',
+            'Responda exclusivamente com JSON válido no formato {"correcoes":[{"secao":"nome exato","indiceParagrafo":0,"paragrafo":"texto integral revisado","evidencias":[{"fonteId":"F1","trecho":"trecho literal contínuo de 3 a 25 palavras"}]}]}.',
+            'Mantenha exatamente os marcadores de fonte originais. Não crie, remova ou troque IDs de fonte.',
+            'A evidência de cada fonte deve ser copiada literalmente do texto daquela mesma fonte e sustentar diretamente a afirmação revisada.',
+            'Se não houver sustentação, formule uma limitação explícita, mas não invente fatos. A aplicação preservará os IDs originais e fará nova auditoria semântica; portanto, não tente contornar a validação.',
+            'Não inclua markdown, comentários ou texto fora do JSON.',
+            'DADOS DO PARÁGRAFO E FONTES:',
+            JSON.stringify(entradaIndividual)
+          ].join('\n');
+
+          const respostaIndividual = await gerarConteudoGeminiComRetry(ai, {
+            contents: promptIndividual,
+            config: {
+              responseMimeType: 'application/json',
+              temperature: 0,
+              maxOutputTokens: 3072
+            }
+          }, 'recuperação individual da correção de evidência');
+
+          let reparado;
+          try {
+            reparado = JSON.parse(limparJson(respostaIndividual && respostaIndividual.text));
+          } catch (erroIndividual) {
+            console.error('❌ A recuperação individual também retornou JSON inválido:', {
               secao: grupo.secao,
               indiceParagrafo: grupo.indiceParagrafo,
-              marcadores: [...new Set(grupo.paragrafo.match(/\\[F\\d+\\]/g) || [])],
-              fontes: grupo.fontesReprovadas.map(item => ({
-                fonteId: item.fonteId,
-                materialDisponivel: item.textoDisponivel
-              }))
-            })))
-          ].join('\\n'),
-          config: {
-            responseMimeType: 'application/json',
-            temperature: 0,
-            maxOutputTokens: 4096
+              finishReason: respostaIndividual?.finishReason || null,
+              completionTokens: respostaIndividual?.usage?.completion_tokens ?? null,
+              erro: erroIndividual.message
+            });
+            throw new Error('A recuperação individual da correção de evidência retornou JSON inválido em ' +
+              grupo.secao + ':' + grupo.indiceParagrafo + '. Nenhum documento foi liberado.');
           }
-        }, 'reparação do JSON da correção pontual');
-        const textoReparado = limparJson(respostaCorrecaoReparada && respostaCorrecaoReparada.text);
-        try {
-          objetoCorrecao = JSON.parse(textoReparado);
-        } catch (erroReparo) {
-          console.error('❌ JSON da correção pontual continuou inválido após reconstrução:', {
-            finishReason: respostaCorrecaoReparada?.finishReason || null,
-            completionTokens: respostaCorrecaoReparada?.usage?.completion_tokens ?? null,
-            tamanhoResposta: textoReparado.length,
-            erro: erroReparo.message
-          });
-          throw new Error('A correção pontual retornou JSON inválido mesmo após uma tentativa de reparação. Nenhum documento foi liberado.');
+
+          const listaIndividual = Array.isArray(reparado)
+            ? reparado
+            : Array.isArray(reparado?.correcoes)
+              ? reparado.correcoes
+              : reparado?.correcao
+                ? [reparado.correcao]
+                : [];
+          if (listaIndividual.length !== 1) {
+            throw new Error('A recuperação individual não retornou exatamente uma correção para ' +
+              grupo.secao + ':' + grupo.indiceParagrafo + '. Nenhum documento foi liberado.');
+          }
+          correcoesReparadas.push(listaIndividual[0]);
         }
+        objetoCorrecao = { correcoes: correcoesReparadas };
       }
       correcoesRecebidas = objetoCorrecao && objetoCorrecao.correcoes;
       if (!Array.isArray(correcoesRecebidas) || correcoesRecebidas.length !== gruposCorrecao.size) {
