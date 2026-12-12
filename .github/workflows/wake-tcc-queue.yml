@@ -1,9 +1,9 @@
 name: Acordar fila de TCC
 
 on:
-  schedule:
-    # Executa a cada 20 minutos em UTC. Atrasos do agendador do GitHub são possíveis.
-    - cron: "*/20 * * * *"
+  # Agendamento desativado: o worker da fila agora roda dentro do próprio bot no Railway
+  # (consulta ao banco a cada 60 segundos). O endereço antigo do Render responde 404 e
+  # fazia este workflow falhar em todas as execuções. Mantido apenas o disparo manual.
   workflow_dispatch:
 
 permissions:
