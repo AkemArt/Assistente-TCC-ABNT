@@ -478,7 +478,7 @@ function selecionarContextoCorrecaoEvidencia(texto, trechoLiteral, afirmacao, li
     const inicioFinal = Math.max(0, fim - limite);
     return (inicioFinal > 0 ? '[... contexto anterior omitido ...]\n' : '') +
       conteudo.slice(inicioFinal, fim) +
-      (fim < conteudo.length ? '\ n[... contexto posterior omitido ...]' : '');
+      (fim < conteudo.length ? '\n[... contexto posterior omitido ...]' : '');
   }
 
   // PDFs podem alterar espaços/hífens na extração; nesse caso selecionamos
