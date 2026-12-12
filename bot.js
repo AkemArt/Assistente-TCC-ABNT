@@ -817,7 +817,7 @@ client.on(Events.InteractionCreate, async interaction => {
           mensagem =
             '⏱️ **A geração do TCC demorou mais que o limite permitido.**\n\n' +
             'Não foi possível confirmar a conclusão dos arquivos. Aguarde um pouco e verifique se recebeu uma mensagem do bot antes de iniciar outro pedido, para evitar duplicidade.';
-        } else if (/JSON inválido|reconstruir um JSON|resposta (?:da IA )?(?:veio vazia|truncada)|MAX_TOKENS/i.test(erroTexto)) {
+        } else if (/JSON inválido|reconstruir um JSON|estrutura incompleta|resposta (?:da IA )?(?:veio vazia|truncada)|MAX_TOKENS/i.test(erroTexto)) {
           // Falha de formato/truncamento da resposta da IA: não é problema de citação.
           mensagem =
             '🤖 **A IA devolveu uma resposta incompleta durante a revisão do TCC.**\n\n' +

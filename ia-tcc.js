@@ -205,7 +205,8 @@ async function gerarConteudoGeminiComRetry(ai, request, etapa) {
   // A busca Google Grounding não é substituída por texto sem fontes verificadas.
   if (!possuiGoogleSearch && freeRouterPermitido()) {
     const resposta = await gerarComFreeRouter(request, etapa);
-    console.warn('🔁 [' + etapa + '] Gemini indisponível; fallback OpenRouter Free explicitamente habilitado.');
+    console.warn('🔁 [' + etapa + '] Gemini indisponível; fallback OpenRouter Free explicitamente habilitado. Motivo do Gemini: ' +
+      String(ultimoErro?.message || 'não informado').replace(/\s+/g, ' ').slice(0, 300));
     return resposta;
   }
 
