@@ -476,7 +476,7 @@ function selecionarContextoCorrecaoEvidencia(texto, trechoLiteral, afirmacao, li
     const inicio = Math.max(0, indice - Math.floor(espaco * 0.4));
     const fim = Math.min(conteudo.length, inicio + limite);
     const inicioFinal = Math.max(0, fim - limite);
-    return (inicioFinal > 0 ? '[... contexto anterior omitido ...]\\n' : '') +
+    return (inicioFinal > 0 ? '[... contexto anterior omitido ...]\n' : '') +
       conteudo.slice(inicioFinal, fim) +
       (fim < conteudo.length ? '\\n[... contexto posterior omitido ...]' : '');
   }
