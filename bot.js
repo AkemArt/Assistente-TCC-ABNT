@@ -702,7 +702,7 @@ client.on(Events.InteractionCreate, async interaction => {
         let mensagem;
         if (erroDeConfiguracao) {
           mensagem =
-            '⚠️ **Não foi possível iniciar a geração do seu TCC.**\\n\\n' +
+            '⚠️ **Não foi possível iniciar a geração do seu TCC.**\n\n' +
             'O serviço de inteligência artificial não está configurado corretamente no servidor. ' +
             'Seu pedido não foi concluído. Avise a administração para verificar a configuração. ' +
             'Não envie senhas ou chaves de API pelo Discord.';
@@ -710,17 +710,17 @@ client.on(Events.InteractionCreate, async interaction => {
           try {
             const itemFila = await generationQueue.enqueueGeneration(project, erroTexto);
             mensagem = erroDeCota
-              ? '⏸️ **A cota gratuita do Gemini foi atingida neste momento.**\\n\\n' +
-                '✅ Seus dados do TCC foram preservados na fila de retomada.\\n' +
-                `🧾 **Protocolo:** #${itemFila.id}\\n\\n` +
+              ? '⏸️ **A cota gratuita do Gemini foi atingida neste momento.**\n\n' +
+                '✅ Seus dados do TCC foram preservados na fila de retomada.\n' +
+                `🧾 **Protocolo:** #${itemFila.id}\n\n` +
                 '**O que fazer agora:** não precisa preencher o TCC novamente nem iniciar outro pedido igual. ' +
                 'O sistema fará novas tentativas automáticas quando o serviço permitir. ' +
-                'A disponibilidade da cota depende do limite e da renovação definidos pelo Google; não consigo garantir um horário exato.\\n\\n' +
+                'A disponibilidade da cota depende do limite e da renovação definidos pelo Google; não consigo garantir um horário exato.\n\n' +
                 'Você pode consultar o uso da API em https://aistudio.google.com/usage. ' +
                 'Se o bot estiver online, acompanhe também o canal #status-do-bot.'
-              : '⏳ **O serviço de inteligência artificial está temporariamente instável.**\\n\\n' +
-                '✅ Seus dados do TCC foram preservados na fila de retomada.\\n' +
-                `🧾 **Protocolo:** #${itemFila.id}\\n\\n` +
+              : '⏳ **O serviço de inteligência artificial está temporariamente instável.**\n\n' +
+                '✅ Seus dados do TCC foram preservados na fila de retomada.\n' +
+                `🧾 **Protocolo:** #${itemFila.id}\n\n` +
                 'Não precisa preencher tudo novamente. O sistema fará novas tentativas automáticas. ' +
                 'Aguarde a recuperação e acompanhe o canal #status-do-bot. ' +
                 'Você receberá o resultado pelo Discord quando a geração for concluída.';
@@ -728,23 +728,23 @@ client.on(Events.InteractionCreate, async interaction => {
           } catch (queueError) {
             console.error(`❌ [${totalLabel}] Não foi possível registrar a fila de retomada:`, describeError(queueError));
             mensagem =
-              '⚠️ **O serviço de inteligência artificial está indisponível e não consegui confirmar que seu pedido entrou na fila.**\\n\\n' +
+              '⚠️ **O serviço de inteligência artificial está indisponível e não consegui confirmar que seu pedido entrou na fila.**\n\n' +
               'Por segurança, não vou afirmar que o TCC foi salvo ou que será gerado automaticamente. ' +
               'Guarde os dados que informou e tente novamente quando o serviço voltar. ' +
               'Se o problema persistir, avise a administração pelo canal #status-do-bot.';
           }
         } else if (/429|limite de requisições|OpenAlex|Crossref/i.test(erroTexto)) {
           mensagem =
-            '📚 **O serviço de pesquisa acadêmica atingiu temporariamente um limite de consultas.**\\n\\n' +
+            '📚 **O serviço de pesquisa acadêmica atingiu temporariamente um limite de consultas.**\n\n' +
             'A geração não foi concluída nesta tentativa. Aguarde alguns minutos antes de tentar novamente. ' +
             'Se voltar a acontecer, acompanhe o canal #status-do-bot.';
         } else if (/Timeout/i.test(erroTexto)) {
           mensagem =
-            '⏱️ **A geração do TCC demorou mais que o limite permitido.**\\n\\n' +
+            '⏱️ **A geração do TCC demorou mais que o limite permitido.**\n\n' +
             'Não foi possível confirmar a conclusão dos arquivos. Aguarde um pouco e verifique se recebeu uma mensagem do bot antes de iniciar outro pedido, para evitar duplicidade.';
         } else {
           mensagem =
-            '❌ **Não consegui concluir a geração do seu TCC.**\\n\\n' +
+            '❌ **Não consegui concluir a geração do seu TCC.**\n\n' +
             'Nenhum documento será apresentado como concluído sem ter sido gerado. ' +
             'Seu cadastro inicial pode estar salvo, mas não consegui confirmar a inclusão na fila. ' +
             'Tente novamente mais tarde e, se o erro continuar, informe à administração o horário desta tentativa.';
