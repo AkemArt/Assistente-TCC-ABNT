@@ -171,6 +171,10 @@ async function gerarConteudoGeminiComModelo(ai, request, etapa) {
   throw new Error('Não foi possível concluir a etapa ' + etapa + ' com o Gemini.');
 }
 
+function etapaPermiteFallbackGratuito(etapa) {
+  return !/redação|auditoria|correção|reparação|recuperação|evidência|evidencias/i.test(String(etapa || ''));
+}
+
 async function gerarConteudoGeminiComRetry(ai, request, etapa) {
   const { model: _ignorado, ...restante } = request;
   const modelos = listarModelosGemini();
@@ -203,7 +207,11 @@ async function gerarConteudoGeminiComRetry(ai, request, etapa) {
   }
 
   // A busca Google Grounding não é substituída por texto sem fontes verificadas.
-  if (!possuiGoogleSearch && freeRouterPermitido()) {
+  // Etapas acadêmicas (redação, auditoria, correção, reparo) exigem JSON com
+  // vínculos de evidência que modelos gratuitos não produzem de forma confiável:
+  // nelas, a falha do Gemini é propagada para o Discord colocar o pedido na fila
+  // de retomada, em vez de gastar minutos num fallback que será rejeitado.
+  if (!possuiGoogleSearch && freeRouterPermitido() && etapaPermiteFallbackGratuito(etapa)) {
     const resposta = await gerarComFreeRouter(request, etapa);
     console.warn('🔁 [' + etapa + '] Gemini indisponível; fallback OpenRouter Free explicitamente habilitado. Motivo do Gemini: ' +
       String(ultimoErro?.message || 'não informado').replace(/\s+/g, ' ').slice(0, 300));
@@ -1874,6 +1882,8 @@ module.exports = {
   obterLimiteSaidaTcc,
   obterLimiteReparoJson,
   respostaTruncadaPorLimite,
+  etapaPermiteFallbackGratuito,
+  gerarConteudoGeminiComRetry,
   prepararRequisicaoGemini,
   gerarConteudoGeminiComModelo,
   obterDiagnosticoRespostaGemini

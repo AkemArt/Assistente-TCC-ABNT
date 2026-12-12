@@ -403,6 +403,10 @@ function getSlashCommands() {
       .setDescription('TESTES: iniciar um projeto de TCC no ambiente de testes'),
 
     new SlashCommandBuilder()
+      .setName('testar_arquivos_testes')
+      .setDescription('TESTES: gerar e enviar Word e PowerPoint fictícios, sem usar IA'),
+
+    new SlashCommandBuilder()
       .setName('meus_tccs')
       .setDescription('Listar seus projetos acadêmicos'),
 
@@ -772,7 +776,7 @@ client.on(Events.InteractionCreate, async interaction => {
         const erroDeConfiguracao = /GEMINI_API_KEY|GOOGLE_API_KEY/i.test(erroTexto);
         const erroDeCota = /You exceeded your current quota|check your plan and billing|quota exceeded|insufficient quota|RESOURCE_EXHAUSTED|billing details/i.test(erroTexto);
         const erroTemporario = erroDeCota ||
-          /Falha na API Gemini/i.test(erroTexto) && /HTTP\s*(429|500|502|503|504)|\b(429|500|502|503|504)\b|UNAVAILABLE|overloaded|temporarily unavailable|ECONNRESET|ETIMEDOUT/i.test(erroTexto);
+          /Falha na API Gemini/i.test(erroTexto) && /HTTP\s*(429|500|502|503|504)|\b(429|500|502|503|504)\b|UNAVAILABLE|overloaded|temporarily unavailable|ECONNRESET|ETIMEDOUT|fetch failed|timed?\s*out|timeout/i.test(erroTexto);
 
         let mensagem;
         if (erroDeConfiguracao) {
@@ -1243,6 +1247,67 @@ client.on(Events.InteractionCreate, async interaction => {
   }).catch(error => {
     console.error('⚠️ Falha ao registar uso do comando:', describeError(error));
   });
+
+  if (interaction.commandName === 'testar_arquivos_testes') {
+    // Teste de entrega: gera Word e PowerPoint fictícios SEM usar IA, pesquisa ou cota.
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      const projetoTeste = {
+        studentName: 'Estudante de Teste',
+        advisorName: 'Orientador de Teste',
+        institution: 'Instituição de Teste',
+        course: 'Administração',
+        courseAndInstitution: 'Administração — Instituição de Teste',
+        title: 'Teste técnico de geração e entrega de arquivos',
+        objective: 'Verificar a geração e o envio dos arquivos pelo Discord.',
+        pageCount: '2',
+        city: 'São Paulo',
+        year: new Date().getFullYear()
+      };
+      const pesquisaTeste = {
+        secoes: {
+          introducao: ['Este é um conteúdo fictício para testar a geração e o envio dos arquivos (SILVA, 2020).'],
+          problemaPesquisa: ['O envio dos arquivos pelo Discord está funcionando?'],
+          objetivos: ['Verificar a integridade e a entrega do Word e do PowerPoint.'],
+          fundamentacaoTeorica: ['Conteúdo demonstrativo, sem valor acadêmico (SILVA, 2020).'],
+          metodologia: ['Teste técnico automatizado, sem uso de inteligência artificial.'],
+          discussao: ['Se você recebeu os dois arquivos, a entrega está funcionando.'],
+          conclusao: ['A geração e o envio dos arquivos foram concluídos.'],
+          limitacoes: ['Conteúdo fictício usado somente neste teste.'],
+          verificacoes: ['Não utilize este conteúdo como trabalho acadêmico.']
+        },
+        referencias: ['SILVA, João. Título de exemplo. Revista de Teste, v. 1, n. 1, p. 1-10, 2020.'],
+        fontesCitadas: [],
+        relatorioPesquisa: 'TESTE TÉCNICO — conteúdo fictício.'
+      };
+      const [docx, pptx] = await Promise.all([
+        tccProjects.generateTccDocx(projetoTeste, pesquisaTeste),
+        tccProjects.generateTccPptx(projetoTeste, pesquisaTeste)
+      ]);
+      const docxBuf = Buffer.from(docx || []);
+      const pptxBuf = Buffer.from(pptx || []);
+      const zip = Buffer.from([0x50, 0x4b]);
+      if (docxBuf.length < 1000 || pptxBuf.length < 1000 ||
+          !docxBuf.subarray(0, 2).equals(zip) || !pptxBuf.subarray(0, 2).equals(zip)) {
+        throw new Error('Os arquivos de teste foram gerados, mas falharam na validação de integridade.');
+      }
+      const resposta = await interaction.editReply({
+        content: `✅ **Teste de arquivos concluído.** Word (${docxBuf.length} bytes) e PowerPoint (${pptxBuf.length} bytes) gerados sem usar IA. Se os dois anexos aparecem abaixo, a entrega pelo Discord está funcionando.`,
+        files: [
+          new AttachmentBuilder(docxBuf, { name: 'TCC_ABNT_teste.docx' }),
+          new AttachmentBuilder(pptxBuf, { name: 'Apresentacao_TCC_teste.pptx' })
+        ]
+      });
+      console.log(`🧪 [testar_arquivos_testes] Anexos confirmados pelo Discord: ${resposta?.attachments?.size ?? 0}/2.`);
+    } catch (error) {
+      console.error('❌ [testar_arquivos_testes] Falha:', describeError(error));
+      await interaction.editReply({
+        content: '❌ O teste de arquivos falhou: ' + String(error?.message || 'erro desconhecido').slice(0, 300),
+        files: []
+      }).catch(() => {});
+    }
+    return;
+  }
 
   if (interaction.commandName === 'avaliar') {
     return interaction.reply({
@@ -1966,6 +2031,38 @@ const server = http.createServer((req, res) => {
       'Cache-Control': 'no-store'
     });
     res.end(req.method === 'HEAD' ? undefined : payload);
+    return;
+  }
+
+  // Verificação profunda para o UptimeRobot (NÃO usar como healthcheck do Railway, para que
+  // uma falha do banco não cause reinícios em loop). Responde 503 se o banco não responder.
+  if ((req.method === 'GET' || req.method === 'HEAD') && req.url === '/healthz/deep') {
+    (async () => {
+      const verificacoes = {
+        discord: client.isReady(),
+        banco: false,
+        geminiConfigurado: Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)
+      };
+      try {
+        await Promise.race([
+          db.query('SELECT 1'),
+          new Promise((_, rejeitar) => setTimeout(() => rejeitar(new Error('timeout')), 5000))
+        ]);
+        verificacoes.banco = true;
+      } catch (error) {
+        console.error('❌ [healthz/deep] Banco indisponível:', describeError(error));
+      }
+      const saudavel = verificacoes.discord && verificacoes.banco;
+      res.writeHead(saudavel ? 200 : 503, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store'
+      });
+      res.end(req.method === 'HEAD' ? undefined : JSON.stringify({
+        status: saudavel ? 'ok' : 'degraded',
+        ...verificacoes,
+        timestamp: new Date().toISOString()
+      }));
+    })();
     return;
   }
 
