@@ -83,6 +83,8 @@ test('reduz o contexto da correção sem perder o trecho literal verificável', 
   assert.ok(contexto.includes(trecho));
   assert.ok(contexto.includes('contexto anterior omitido'));
   assert.ok(contexto.includes('contexto posterior omitido'));
+  assert.ok(contexto.includes(String.fromCharCode(10) + '[... contexto posterior omitido ...]'));
+  assert.equal(contexto.includes(String.fromCharCode(92) + 'n[... contexto posterior omitido ...]'), false);
 });
 
 test('mantém integralmente o texto curto da fonte na correção', () => {
