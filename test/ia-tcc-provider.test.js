@@ -7,7 +7,8 @@ const {
   obterTimeoutGeminiMs,
   obterLimiteSaidaTcc,
   obterLimiteReparoJson,
-  obterDiagnosticoRespostaGemini
+  obterDiagnosticoRespostaGemini,
+  selecionarContextoCorrecaoEvidencia
 } = require('../ia-tcc');
 
 async function withEnv(value, fn) {
@@ -64,5 +65,30 @@ test('lê finish reason e contagem de tokens do formato real de resposta Gemini'
       usageMetadata: { candidatesTokenCount: 8192, promptTokenCount: 12000 }
     }),
     { finishReason: 'MAX_TOKENS', completionTokens: 8192, promptTokens: 12000 }
+  );
+});
+
+test('reduz o contexto da correção sem perder o trecho literal verificável', () => {
+  const antes = 'A'.repeat(5000);
+  const trecho = 'o estudo identificou associação entre as variáveis analisadas';
+  const depois = 'B'.repeat(5000);
+  const contexto = selecionarContextoCorrecaoEvidencia(
+    antes + trecho + depois,
+    trecho,
+    'associação entre variáveis',
+    1800
+  );
+
+  assert.ok(contexto.length <= 1900);
+  assert.ok(contexto.includes(trecho));
+  assert.ok(contexto.includes('contexto anterior omitido'));
+  assert.ok(contexto.includes('contexto posterior omitido'));
+});
+
+test('mantém integralmente o texto curto da fonte na correção', () => {
+  const original = 'A fonte informa um resultado específico que precisa ser avaliado.';
+  assert.equal(
+    selecionarContextoCorrecaoEvidencia(original, 'resultado específico', 'resultado'),
+    original
   );
 });
