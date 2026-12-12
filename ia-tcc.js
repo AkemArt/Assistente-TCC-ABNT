@@ -1469,7 +1469,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
       const gruposCorrecao = new Map();
       for (const item of feedback) {
         const fonteId = item.fonteId;
-        const textoAlvo = normalizarParagrafoEvidencia(item.afirmacao);
+        const textoAlvo = normalizarParagrafoEvidencia(item.paragrafo || item.afirmacao);
         let localizado = null;
         for (const secao of ['introducao', 'problemaPesquisa', 'objetivos', 'fundamentacaoTeorica', 'metodologia', 'discussao', 'conclusao']) {
           const lista = Array.isArray(parsed[secao]) ? parsed[secao] : [];
