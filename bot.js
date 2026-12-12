@@ -694,32 +694,60 @@ client.on(Events.InteractionCreate, async interaction => {
       } catch (error) {
         console.error(`❌ [${totalLabel}] Falha ao iniciar TCC:`, describeError(error), error);
         const erroTexto = String(error?.message || '');
+        const erroDeConfiguracao = /GEMINI_API_KEY|GOOGLE_API_KEY/i.test(erroTexto);
+        const erroDeCota = /You exceeded your current quota|check your plan and billing|quota exceeded|insufficient quota|RESOURCE_EXHAUSTED|billing details/i.test(erroTexto);
+        const erroTemporario = erroDeCota ||
+          /Falha na API Gemini/i.test(erroTexto) && /HTTP\s*(429|500|502|503|504)|\b(429|500|502|503|504)\b|UNAVAILABLE|overloaded|temporarily unavailable|ECONNRESET|ETIMEDOUT/i.test(erroTexto);
+
         let mensagem;
-        if (/GEMINI_API_KEY|GOOGLE_API_KEY/i.test(erroTexto)) {
-          mensagem = '⚠️ A inteligência artificial do bot não está configurada no servidor. Avise o administrador. Nenhum documento foi gerado.';
-        } else if (
-          /You exceeded your current quota|check your plan and billing|quota exceeded|insufficient quota|RESOURCE_EXHAUSTED|billing details/i.test(erroTexto) ||
-          (/Falha na API Gemini/i.test(erroTexto) && /HTTP\s*(429|500|502|503|504)|\b(429|500|502|503|504)\b|UNAVAILABLE|overloaded|temporarily unavailable|ECONNRESET|ETIMEDOUT/i.test(erroTexto))
-        ) {
-          const erroDeCota = /You exceeded your current quota|check your plan and billing|quota exceeded|insufficient quota|RESOURCE_EXHAUSTED|billing details/i.test(erroTexto);
+        if (erroDeConfiguracao) {
+          mensagem =
+            '⚠️ **Não foi possível iniciar a geração do seu TCC.**\n\n' +
+            'O serviço de inteligência artificial não está configurado corretamente no servidor. ' +
+            'Seu pedido não foi concluído. Avise a administração para verificar a configuração. ' +
+            'Não envie senhas ou chaves de API pelo Discord.';
+        } else if (erroTemporario) {
           try {
             const itemFila = await generationQueue.enqueueGeneration(project, erroTexto);
             mensagem = erroDeCota
-              ? `⏸️ **A cota do Gemini foi atingida.** Seu projeto foi preservado na fila (protocolo #${itemFila.id}) e terá novas tentativas automáticas. Nenhum documento foi apresentado como concluído. Consulte https://aistudio.google.com/usage para verificar a cota.`
-              : `⏳ **O Gemini está temporariamente indisponível.** Seu projeto foi preservado na fila (protocolo #${itemFila.id}) e terá novas tentativas automáticas. Você não precisa preencher os dados novamente. Nenhum documento foi apresentado como concluído.`;
-            console.log(`🗃️ [${totalLabel}] Projeto ${itemFila.id} registrado na fila persistente após falha temporária/cota Gemini.`);
+              ? '⏸️ **A cota gratuita do Gemini foi atingida neste momento.**\n\n' +
+                '✅ Seus dados do TCC foram preservados na fila de retomada.\n' +
+                `🧾 **Protocolo:** #${itemFila.id}\n\n` +
+                '**O que fazer agora:** não precisa preencher o TCC novamente nem iniciar outro pedido igual. ' +
+                'O sistema fará novas tentativas automáticas quando o serviço permitir. ' +
+                'A disponibilidade da cota depende do limite e da renovação definidos pelo Google; não consigo garantir um horário exato.\n\n' +
+                'Você pode consultar o uso da API em https://aistudio.google.com/usage. ' +
+                'Se o bot estiver online, acompanhe também o canal #status-do-bot.'
+              : '⏳ **O serviço de inteligência artificial está temporariamente instável.**\n\n' +
+                '✅ Seus dados do TCC foram preservados na fila de retomada.\n' +
+                `🧾 **Protocolo:** #${itemFila.id}\n\n` +
+                'Não precisa preencher tudo novamente. O sistema fará novas tentativas automáticas. ' +
+                'Aguarde a recuperação e acompanhe o canal #status-do-bot. ' +
+                'Você receberá o resultado pelo Discord quando a geração for concluída.';
+            console.log(`🗃️ [${totalLabel}] Projeto ${itemFila.id} preservado na fila após falha temporária/cota Gemini.`);
           } catch (queueError) {
             console.error(`❌ [${totalLabel}] Não foi possível registrar a fila de retomada:`, describeError(queueError));
-            mensagem = erroDeCota
-              ? '⏸️ A cota do Gemini foi atingida, mas não consegui confirmar o registro na fila. Seu cadastro inicial pode estar salvo; nenhum documento foi gerado.'
-              : '⏳ O Gemini está temporariamente indisponível, mas não consegui confirmar o registro na fila. Seu cadastro inicial pode estar salvo; nenhum documento foi gerado.';
+            mensagem =
+              '⚠️ **O serviço de inteligência artificial está indisponível e não consegui confirmar que seu pedido entrou na fila.**\n\n' +
+              'Por segurança, não vou afirmar que o TCC foi salvo ou que será gerado automaticamente. ' +
+              'Guarde os dados que informou e tente novamente quando o serviço voltar. ' +
+              'Se o problema persistir, avise a administração pelo canal #status-do-bot.';
           }
         } else if (/429|limite de requisições|OpenAlex|Crossref/i.test(erroTexto)) {
-          mensagem = '⚠️ O serviço de pesquisa acadêmica está temporariamente limitando consultas. Seu projeto foi registrado, mas nenhum documento foi gerado. Aguarde alguns minutos antes de tentar novamente.';
-        } else if (/Timeout/.test(erroTexto)) {
-          mensagem = '⏱️ A pesquisa ou geração excedeu o tempo limite. Seu projeto pode ter sido registrado, mas nenhum documento foi concluído. Tente novamente mais tarde.';
+          mensagem =
+            '📚 **O serviço de pesquisa acadêmica atingiu temporariamente um limite de consultas.**\n\n' +
+            'A geração não foi concluída nesta tentativa. Aguarde alguns minutos antes de tentar novamente. ' +
+            'Se voltar a acontecer, acompanhe o canal #status-do-bot.';
+        } else if (/Timeout/i.test(erroTexto)) {
+          mensagem =
+            '⏱️ **A geração do TCC demorou mais que o limite permitido.**\n\n' +
+            'Não foi possível confirmar a conclusão dos arquivos. Aguarde um pouco e verifique se recebeu uma mensagem do bot antes de iniciar outro pedido, para evitar duplicidade.';
         } else {
-          mensagem = '❌ Não consegui concluir a geração do TCC nesta tentativa. Seu projeto pode ter sido registrado, mas nenhum arquivo será apresentado como concluído. Consulte os registros ou tente novamente mais tarde.';
+          mensagem =
+            '❌ **Não consegui concluir a geração do seu TCC.**\n\n' +
+            'Nenhum documento será apresentado como concluído sem ter sido gerado. ' +
+            'Seu cadastro inicial pode estar salvo, mas não consegui confirmar a inclusão na fila. ' +
+            'Tente novamente mais tarde e, se o erro continuar, informe à administração o horário desta tentativa.';
         }
         await interaction.editReply({ content: mensagem, embeds: [], files: [] }).catch(() => {});
       } finally {
@@ -1363,10 +1391,12 @@ client.on(Events.InteractionCreate, async interaction => {
     } catch (error) {
       console.error('Erro ao gerar rascunho com pesquisa académica:', error);
 
+      const erroTexto = String(error?.message || '');
+      const indisponibilidade = /429|quota|RESOURCE_EXHAUSTED|rate.?limit|503|502|504|UNAVAILABLE|overloaded|temporarily unavailable|ECONNRESET|ETIMEDOUT/i.test(erroTexto);
       return interaction.editReply({
-        content:
-          '❌ Não foi possível gerar o rascunho ou pesquisar as fontes. ' +
-          'Tente novamente dentro de alguns minutos ou utilize um tema diferente.'
+        content: indisponibilidade
+          ? '⏸️ **A geração está temporariamente indisponível.** Sua solicitação não foi apresentada como concluída e nenhum arquivo foi gerado. Aguarde alguns minutos e tente novamente. Se o problema continuar, acompanhe o canal #status-do-bot.'
+          : '❌ **Não foi possível gerar o rascunho ou pesquisar as fontes.** Nenhum arquivo foi gerado. Tente novamente mais tarde ou revise o tema. Se o bot estiver indisponível, acompanhe o canal #status-do-bot.'
       });
     }
   }
@@ -1717,6 +1747,24 @@ function validarTokenWorker(authorization, tokenEsperado) {
 }
 
 const server = http.createServer((req, res) => {
+  // Endpoint público usado por um monitor externo para avisar no Discord
+  // quando o serviço cai e quando volta. Só responde saudável após conectar ao Discord.
+  if ((req.method === 'GET' || req.method === 'HEAD') && req.url === '/healthz') {
+    const pronto = client.isReady();
+    const payload = JSON.stringify({
+      status: pronto ? 'online' : 'starting',
+      service: 'assistente-tcc-abnt',
+      timestamp: new Date().toISOString()
+    });
+    res.writeHead(pronto ? 200 : 503, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...(pronto ? {} : { 'Retry-After': '15' })
+    });
+    res.end(req.method === 'HEAD' ? undefined : payload);
+    return;
+  }
+
   if (req.method === 'POST' && req.url === '/internal/queue/tick') {
     const tokenEsperado = process.env.QUEUE_WORKER_TOKEN;
     if (!tokenEsperado) {
