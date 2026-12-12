@@ -29,7 +29,8 @@ test('registra projeto na fila persistente sem descartar os dados informados', a
     assert.equal(insert.params[0], project.userId);
     assert.equal(insert.params[2], project.guildId);
     assert.deepEqual(JSON.parse(insert.params[3]), project);
-    assert.match(insert.params[4], /RESOURCE_EXHAUSTED/);
+    assert.ok(insert.params[4] instanceof Date, 'deve persistir o próximo horário de tentativa');
+    assert.match(insert.params[5], /RESOURCE_EXHAUSTED/);
   } finally {
     db.query = originalQuery;
   }
@@ -64,4 +65,22 @@ test('calcula novas tentativas progressivas com limite de 12 horas', () => {
   assert.equal(primeira.getTime() - agora, 30 * 60 * 1000);
   assert.equal(segunda.getTime() - agora, 60 * 60 * 1000);
   assert.equal(ultima.getTime() - agora, 12 * 60 * 60 * 1000);
+});
+
+
+test('extrai RetryInfo.retryDelay do JSON de erro do Gemini', () => {
+  const erro = '{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"21299s"}]}}';
+  const atraso = queue.extrairRetryDelayMs(erro);
+  assert.equal(atraso, 21299 * 1000);
+});
+
+test('extrai o prazo legível Please retry in retornado pelo Gemini', () => {
+  const atraso = queue.extrairRetryDelayMs('Please retry in 5h54m59s.');
+  assert.equal(atraso, ((5 * 60 * 60) + (54 * 60) + 59) * 1000);
+});
+
+test('agenda cota diária pelo prazo do provedor com margem de segurança', () => {
+  const agora = Date.UTC(2026, 11, 11, 12, 0, 0);
+  const retryAt = queue.calcularRetryAtDaFalha('retryDelay":"21299s"', 1, agora);
+  assert.equal(retryAt.getTime(), agora + (21299 * 1000) + 30000);
 });
