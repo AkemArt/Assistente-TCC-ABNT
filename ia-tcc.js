@@ -139,14 +139,28 @@ async function gerarConteudoGeminiComModelo(ai, request, etapa) {
     try {
       let requisicao = prepararRequisicaoGemini(request, etapa);
       let resposta = await ai.models.generateContent(requisicao);
-      const limiteAtual = Number(requisicao?.config?.maxOutputTokens);
-      if (respostaTruncadaPorLimite(resposta) && Number.isFinite(limiteAtual) &&
-          limiteAtual > 0 && limiteAtual < LIMITE_MAXIMO_SAIDA_GEMINI) {
+      let limiteAtual = Number(requisicao?.config?.maxOutputTokens);
+      let tentativasDeExpansao = 0;
+      // Uma resposta MAX_TOKENS nunca deve seguir para JSON.parse como se estivesse completa.
+      // Amplia progressivamente o orçamento, com teto explícito para evitar consumo ilimitado.
+      while (respostaTruncadaPorLimite(resposta) && Number.isFinite(limiteAtual) &&
+          limiteAtual > 0 && limiteAtual < LIMITE_MAXIMO_SAIDA_GEMINI && tentativasDeExpansao < 4) {
         const limiteAmpliado = Math.min(LIMITE_MAXIMO_SAIDA_GEMINI, limiteAtual * 2);
+        if (limiteAmpliado <= limiteAtual) break;
         console.warn('⚠️ Resposta truncada por MAX_TOKENS em ' + etapa +
-          '; repetindo uma vez com limite de saída ampliado de ' + limiteAtual + ' para ' + limiteAmpliado + '.');
+          '; nova tentativa ' + (tentativasDeExpansao + 1) + ' com limite de saída ' +
+          limiteAtual + ' → ' + limiteAmpliado + '.');
         requisicao = { ...requisicao, config: { ...requisicao.config, maxOutputTokens: limiteAmpliado } };
+        limiteAtual = limiteAmpliado;
+        tentativasDeExpansao += 1;
         resposta = await ai.models.generateContent(requisicao);
+      }
+      if (respostaTruncadaPorLimite(resposta)) {
+        const erroLimite = new Error('Gemini continuou truncando a resposta em ' + etapa +
+          ' mesmo após ampliar o limite de saída. A etapa foi interrompida para não aceitar JSON incompleto.');
+        erroLimite.code = 'GEMINI_MAX_TOKENS_EXHAUSTED';
+        erroLimite.diagnostic = obterDiagnosticoRespostaGemini(resposta);
+        throw erroLimite;
       }
       if (!resposta || typeof resposta.text !== 'string' || !resposta.text.trim()) {
         throw new Error('Gemini retornou uma resposta vazia na etapa ' + etapa + '.');
@@ -1494,7 +1508,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
               item.textoDisponivel,
               item.trechoLiteral,
               item.afirmacao,
-              3000
+              1500
             )
           }))
         })))
