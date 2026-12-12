@@ -610,9 +610,11 @@ async function processarProximaGeracaoDaFila() {
         const atrasoMs = falhaServicoGemini
           ? Math.min(30, 2 ** Math.min(tentativa, 5)) * 60 * 1000
           : null;
+        // Respeita RetryInfo.retryDelay / "Please retry in..." do Gemini,
+        // inclusive quando o provedor retorna o detalhe dentro de JSON aninhado.
         const retryAt = atrasoMs
           ? new Date(Date.now() + atrasoMs)
-          : generationQueue.calcularRetryAt(tentativa);
+          : generationQueue.calcularRetryAtDaFalha(mensagemErro, tentativa);
         await generationQueue.markGenerationWaiting(item.id, retryAt, mensagemErro);
         console.log(`⏳ [FILA #${item.id}] Nova tentativa agendada para ${retryAt.toISOString()}.`);
       } else {
