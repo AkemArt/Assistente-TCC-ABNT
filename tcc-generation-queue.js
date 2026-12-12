@@ -33,16 +33,18 @@ async function initGenerationQueue() {
 
 async function enqueueGeneration(project, errorMessage = '') {
   await initGenerationQueue();
+  const retryAt = calcularRetryAtDaFalha(errorMessage, 1);
   const res = await db.query(`
     INSERT INTO tcc_generation_queue
-      (discord_user_id, discord_username, guild_id, project_data, status, last_error)
-    VALUES ($1,$2,$3,$4::jsonb,'waiting_quota',$5)
-    RETURNING id, status, created_at
+      (discord_user_id, discord_username, guild_id, project_data, status, retry_at, last_error)
+    VALUES ($1,$2,$3,$4::jsonb,'waiting_quota',$5,$6)
+    RETURNING id, status, created_at, retry_at
   `, [
     String(project.userId || ''),
     String(project.username || 'aluno').slice(0,100),
     project.guildId ? String(project.guildId) : null,
     JSON.stringify(project),
+    retryAt,
     String(errorMessage || '').slice(0,2000)
   ]);
   return res.rows[0];
@@ -95,10 +97,34 @@ async function markGenerationFailed(id, errorMessage) {
   `, [id, String(errorMessage || '').slice(0,2000)]);
 }
 
+function extrairRetryDelayMs(errorMessage) {
+  const texto = String(errorMessage || '');
+  const segundosGoogle = texto.match(/"retryDelay"\\s*:\\s*"([0-9]+(?:\\.[0-9]+)?)s"/i);
+  if (segundosGoogle) return Math.max(1000, Number(segundosGoogle[1]) * 1000);
+
+  const humano = texto.match(/retry\\s+in\\s+(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+(?:\\.\\d+)?)s)?/i);
+  if (humano) {
+    const ms = ((Number(humano[1] || 0) * 3600) +
+      (Number(humano[2] || 0) * 60) + Number(humano[3] || 0)) * 1000;
+    if (ms > 0) return ms;
+  }
+  return null;
+}
+
 function calcularRetryAt(attempts = 1, now = Date.now()) {
   const numero = Math.max(1, Number(attempts) || 1);
   const minutos = Math.min(12 * 60, 30 * (2 ** Math.min(numero - 1, 5)));
   return new Date(now + minutos * 60 * 1000);
+}
+
+function calcularRetryAtDaFalha(errorMessage, attempts = 1, now = Date.now()) {
+  const texto = String(errorMessage || '');
+  const delayGoogle = extrairRetryDelayMs(texto);
+  if (delayGoogle) return new Date(now + delayGoogle + 30000);
+
+  const cotaEsgotada = /RESOURCE_EXHAUSTED|You exceeded your current quota|quota exceeded|GenerateRequestsPerDayPerProjectPerModel/i.test(texto);
+  if (cotaEsgotada) return new Date(now + 6 * 60 * 60 * 1000);
+  return calcularRetryAt(attempts, now);
 }
 
 async function touchGenerationLock(id) {
@@ -133,5 +159,7 @@ module.exports = {
   markGenerationFailed,
   touchGenerationLock,
   recoverStaleGenerations,
-  calcularRetryAt
+  calcularRetryAt,
+  extrairRetryDelayMs,
+  calcularRetryAtDaFalha
 };
