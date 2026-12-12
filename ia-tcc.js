@@ -457,6 +457,35 @@ function selecionarTrechosRelevantes(texto, tema, objetivo, limite = 12000) {
     .join('\n\n');
 }
 
+/**
+ * Reduz o contexto enviado ao modelo durante a correção, mantendo o trecho
+ * literal e sua vizinhança. A fonte original continua sendo usada na validação.
+ */
+function selecionarContextoCorrecaoEvidencia(texto, trechoLiteral, afirmacao, limiteCaracteres = 3000) {
+  const conteudo = String(texto || '');
+  const limite = Math.max(800, Math.min(5000, Number(limiteCaracteres) || 3000));
+  if (conteudo.length <= limite) return conteudo;
+
+  const trecho = String(trechoLiteral || '').trim();
+  const indice = trecho
+    ? conteudo.toLocaleLowerCase('pt-BR').indexOf(trecho.toLocaleLowerCase('pt-BR'))
+    : -1;
+
+  if (indice >= 0) {
+    const espaco = Math.max(0, limite - trecho.length);
+    const inicio = Math.max(0, indice - Math.floor(espaco * 0.4));
+    const fim = Math.min(conteudo.length, inicio + limite);
+    const inicioFinal = Math.max(0, fim - limite);
+    return (inicioFinal > 0 ? '[... contexto anterior omitido ...]\\n' : '') +
+      conteudo.slice(inicioFinal, fim) +
+      (fim < conteudo.length ? '\\n[... contexto posterior omitido ...]' : '');
+  }
+
+  // PDFs podem alterar espaços/hífens na extração; nesse caso selecionamos
+  // passagens lexicalmente relacionadas sem fabricar ou parafrasear a fonte.
+  return selecionarTrechosRelevantes(conteudo, afirmacao || trecho, '', limite);
+}
+
 function preservarMarcadoresOriginais(paragrafoCorrigido, paragrafoOriginal) {
   // Marcadores [F#] são IDs internos: a IA não pode criar, trocar ou remover vínculos.
   const marcadores = [...new Set(String(paragrafoOriginal || '').match(/\[F\d+\]/g) || [])];
@@ -1410,6 +1439,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
         afirmacao: item.evidencia.paragrafo,
         status: item.status,
         motivoDaAuditoria: item.justificativa,
+        trechoLiteral: item.evidencia.trecho,
         textoDisponivel: item.evidencia.textoFonte
       }));
 
@@ -1459,7 +1489,13 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
             fonteId: item.fonteId,
             status: item.status,
             motivo: item.motivoDaAuditoria,
-            textoDaFonte: item.textoDisponivel
+            trechoLiteralAnterior: item.trechoLiteral,
+            textoDaFonte: selecionarContextoCorrecaoEvidencia(
+              item.textoDisponivel,
+              item.trechoLiteral,
+              item.afirmacao,
+              3000
+            )
           }))
         })))
       ].join('\n');
@@ -1500,7 +1536,13 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
               fonteId: item.fonteId,
               statusAuditoria: item.status,
               motivo: item.motivoDaAuditoria,
-              textoLiteralDisponivel: item.textoDisponivel
+              trechoLiteralAnterior: item.trechoLiteral,
+              textoLiteralDisponivel: selecionarContextoCorrecaoEvidencia(
+                item.textoDisponivel,
+                item.trechoLiteral,
+                item.afirmacao,
+                3000
+              )
             }))
           };
           const promptIndividual = [
@@ -1886,5 +1928,6 @@ module.exports = {
   gerarConteudoGeminiComRetry,
   prepararRequisicaoGemini,
   gerarConteudoGeminiComModelo,
-  obterDiagnosticoRespostaGemini
+  obterDiagnosticoRespostaGemini,
+  selecionarContextoCorrecaoEvidencia
 };
