@@ -37,6 +37,31 @@ function obterTimeoutGeminiMs() {
   return Math.min(600000, Math.max(30000, Math.floor(configurado)));
 }
 
+// Respostas acadêmicas incluem seções e evidências repetidas por parágrafo.
+// O limite anterior de 8.192 tokens para trabalhos de 2 páginas truncava
+// o JSON antes do fechamento. Mantemos um piso de 16.384 tokens e ampliamos
+// a recuperação para até 32.768, sem alterar a extensão solicitada ao estudante.
+function obterLimiteSaidaTcc(pageCount) {
+  const paginas = Number(pageCount);
+  if (!Number.isFinite(paginas) || paginas <= 10) return 16384;
+  return 32768;
+}
+
+function obterLimiteReparoJson(maxOutputTokens) {
+  const limiteOriginal = Number(maxOutputTokens);
+  const base = Number.isFinite(limiteOriginal) && limiteOriginal > 0 ? limiteOriginal : 8192;
+  return Math.min(32768, Math.max(16384, base * 2));
+}
+
+function obterDiagnosticoRespostaGemini(resposta) {
+  return {
+    finishReason: resposta?.candidates?.[0]?.finishReason || resposta?.finishReason || null,
+    completionTokens: resposta?.usageMetadata?.candidatesTokenCount ??
+      resposta?.usage?.completion_tokens ?? null,
+    promptTokens: resposta?.usageMetadata?.promptTokenCount ?? null
+  };
+}
+
 function criarClienteGemini(apiKey) {
   return new GoogleGenAI({
     apiKey,
@@ -276,7 +301,7 @@ async function repararJsonMalformado(ai, respostaOriginal, fontesText, maxOutput
     config: {
       responseMimeType: 'application/json',
       temperature: 0,
-      maxOutputTokens
+      maxOutputTokens: obterLimiteReparoJson(maxOutputTokens)
     }
   }, 'reparação de JSON malformado: ' + etapa);
 
@@ -286,8 +311,7 @@ async function repararJsonMalformado(ai, respostaOriginal, fontesText, maxOutput
   } catch (error) {
     console.error('❌ JSON continuou inválido após reconstrução:', {
       etapa,
-      finishReason: reparo?.finishReason || null,
-      completionTokens: reparo?.usage?.completion_tokens ?? null,
+      ...obterDiagnosticoRespostaGemini(reparo),
       tamanhoResposta: textoReparado.length,
       erro: error.message
     });
@@ -1188,7 +1212,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
   }
 
   const ai = apiKey ? criarClienteGemini(apiKey) : null;
-  const maxOutputTokens = Number(pageCount) <= 2 ? 8192 : Number(pageCount) <= 10 ? 16384 : 32768;
+  const maxOutputTokens = obterLimiteSaidaTcc(pageCount);
   const fontesComResumo = fontes.filter(f => f.resumo && f.resumo.trim());
   const fontesText = fontes.map(fonte => {
     return [
@@ -1305,8 +1329,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
       const problemas = diagnosticarSecoes(parsed);
       console.error('❌ Estrutura JSON rejeitada após reparação:', {
         problemas,
-        finishReason: respostaReparada?.finishReason || null,
-        completionTokens: respostaReparada?.usage?.completion_tokens ?? null
+        ...obterDiagnosticoRespostaGemini(respostaReparada)
       });
       throw new Error('A IA retornou uma estrutura incompleta mesmo após a tentativa de reparação. Motivos: ' + problemas.join('; ') + '. Nenhum documento será apresentado como concluído.');
     }
@@ -1419,8 +1442,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
         // Em vez de pedir ao modelo para reconstruir um bloco potencialmente
         // incompleto, refazemos a correção em chamadas pequenas, uma por parágrafo.
         console.warn('⚠️ JSON inválido na correção pontual; dividindo a recuperação por parágrafo.', {
-          finishReason: respostaCorrecao?.finishReason || null,
-          completionTokens: respostaCorrecao?.usage?.completion_tokens ?? null,
+          ...obterDiagnosticoRespostaGemini(respostaCorrecao),
           tamanhoResposta: textoCorrecaoOriginal.length,
           erro: erroJsonOriginal.message,
           quantidadeParagrafos: gruposCorrecao.size
@@ -1467,8 +1489,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
             console.error('❌ A recuperação individual também retornou JSON inválido:', {
               secao: grupo.secao,
               indiceParagrafo: grupo.indiceParagrafo,
-              finishReason: respostaIndividual?.finishReason || null,
-              completionTokens: respostaIndividual?.usage?.completion_tokens ?? null,
+              ...obterDiagnosticoRespostaGemini(respostaIndividual),
               erro: erroIndividual.message
             });
             throw new Error('A recuperação individual da correção de evidência retornou JSON inválido em ' +
@@ -1816,5 +1837,8 @@ module.exports = {
   erroPermiteFallbackModelo,
   erroGeminiTransitorio,
   erroFalhaRedeGemini,
-  obterTimeoutGeminiMs
+  obterTimeoutGeminiMs,
+  obterLimiteSaidaTcc,
+  obterLimiteReparoJson,
+  obterDiagnosticoRespostaGemini
 };
