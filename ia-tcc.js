@@ -848,13 +848,14 @@ function validarEvidenciasTextuais(dados, fontes) {
       : Math.min(textoBase.length, 18000);
     const evidenciaCandidata = {
       paragrafo: paragrafosComCitacao.get(chave).paragrafo,
+      afirmacao: String(evidencia.afirmacao || '').trim(),
       fonteId,
       trecho: trechoLiteral,
       textoFonte: textoBase.slice(inicioContexto, fimContexto),
       statusTextoCompleto: fonte.statusTextoCompleto || 'Somente resumo disponível',
       titulo: fonte.titulo
     };
-    const pontuacaoCandidata = pontuarTrechoParaAfirmacao(evidenciaCandidata.paragrafo, trechoLiteral);
+    const pontuacaoCandidata = pontuarTrechoParaAfirmacao(evidenciaCandidata.afirmacao, trechoLiteral);
 
     if (evidenciasValidadas.has(chave)) {
       const pontuacaoAnterior = pontuacoesEvidencia.get(chave);
@@ -883,7 +884,7 @@ function validarEvidenciasTextuais(dados, fontes) {
 async function verificarSustentacaoSemantica(ai, evidencias) {
   const lote = evidencias.map((item, indice) => ({
     indice,
-    afirmacao: item.paragrafo.replace(/\[F\d+\]/g, '').trim(),
+    afirmacao: String(item.afirmacao || item.paragrafo).replace(/\[F\d+\]/g, '').trim(),
     tituloDaFonte: item.titulo,
     trechoLiteralDaFonte: item.trecho,
     textoDisponivelParaConferencia: item.textoFonte,
@@ -989,10 +990,6 @@ function diagnosticarSecoes(dados) {
       const paragrafos = Array.isArray(dados[secao]) ? dados[secao] : [];
       paragrafos.forEach((paragrafo, indiceParagrafo) => {
         const marcadores = String(paragrafo || '').match(/\[F\d+\]/g) || [];
-        const fontesDistintasNoParagrafo = [...new Set(marcadores.map(marcador => 'F' + Number(marcador.match(/\d+/)[0])))];
-        if (fontesDistintasNoParagrafo.length > 1) {
-          invalidas.push(secao + ':' + indiceParagrafo + ' (mais de uma fonte distinta no mesmo parágrafo; separe as afirmações em parágrafos distintos)');
-        }
         for (const marcador of marcadores) {
           const fonteId = 'F' + Number(marcador.match(/\d+/)[0]);
           marcadoresPorParagrafo.set(secao + ':' + indiceParagrafo + ':' + fonteId, {
@@ -1023,6 +1020,7 @@ function diagnosticarSecoes(dados) {
       const fonteId = fonteMatch ? 'F' + Number(fonteMatch[1]) : null;
       if (!fonteId) camposAusentes.push('fonteId válido');
       if (typeof item.trecho !== 'string' || !item.trecho.trim()) camposAusentes.push('trecho');
+      if (typeof item.afirmacao !== 'string' || !item.afirmacao.trim()) camposAusentes.push('afirmacao específica');
       let local = null;
       if (typeof item.idParagrafo === 'string') {
         const idMatch = item.idParagrafo.match(/^([A-Za-z]+):(\d+)$/);
@@ -1089,6 +1087,12 @@ function diagnosticarSecoes(dados) {
       }
 
       if (chaveCorrespondente) {
+        const registro = marcadoresPorParagrafo.get(chaveCorrespondente);
+        const afirmacaoNormalizada = normalizarParagrafoEvidencia(item.afirmacao || '');
+        const paragrafoNormalizado = normalizarParagrafoEvidencia(registro?.paragrafo || '');
+        if (!afirmacaoNormalizada || !paragrafoNormalizado.includes(afirmacaoNormalizada)) {
+          invalidas.push(indice + ' (afirmação específica não corresponde literalmente ao parágrafo indicado)');
+        }
         paresComEvidencia.add(chaveCorrespondente);
       } else if (!invalidas.some(item => item.startsWith(indice + ' '))) {
         if (!local && !item.paragrafo) camposAusentes.push('vínculo com parágrafo citado');
@@ -1335,7 +1339,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
     '1. Use exclusivamente as fontes listadas para citações e afirmações atribuídas a estudos.',
     '2. Quando uma afirmação for sustentada por uma fonte, inclua o marcador exato [F1], [F2] etc. no fim da frase. O programa converterá esses marcadores em citações autor-data.',
     '2A. A extensão é requisito: distribua o volume entre as seções principais e aproxime-se da meta de palavras informada. Aprofunde definições, delimitações, relações entre conceitos, comparação crítica e justificativas metodológicas, sem repetir ideias.',
-    '2B. Cada parágrafo de introdução, fundamentação teórica e discussão que contenha afirmações acadêmicas deve incluir marcador [F#] ligado à fonte que sustenta a afirmação. REGRA DE VINCULAÇÃO: cada parágrafo pode conter somente UM ID de fonte distinto e deve desenvolver uma única afirmação central verificável por essa fonte. Se duas fontes sustentarem afirmações diferentes, separe-as em parágrafos distintos; nunca reúna afirmações independentes sob vários marcadores no mesmo parágrafo. Na conclusão, a síntese do objetivo, da resposta possível e das limitações já discutidas pode ser apresentada sem repetir marcadores; qualquer dado, resultado ou afirmação empírica nova exige [F#] e evidência literal correspondente.',
+    '2B. Cada afirmação acadêmica deve receber o marcador [F#] da fonte que a sustenta. Um parágrafo pode conter afirmações diferentes apoiadas por fontes diferentes: coloque o marcador correspondente ao final de cada frase/afirmação e gere uma evidência separada para cada combinação de afirmação + fonte. Nunca atribua à fonte uma afirmação que ela não sustenta. Na conclusão, a síntese do objetivo, da resposta possível e das limitações já discutidas pode ser apresentada sem repetir marcadores; qualquer dado, resultado ou afirmação empírica nova exige [F#] e evidência literal correspondente.',
     '3. Nunca escreva nomes de pesquisadores famosos, teorias, estatísticas, resultados ou citações textuais que não estejam comprovados nos dados das fontes fornecidas. Citações de autores consagrados são tratadas em uma seção própria, fora deste JSON; não as inclua nos parágrafos.',
     '4. Não cite uma fonte sem resumo ou texto integral como evidência de conteúdo. Ela pode aparecer somente como referência localizada, sinalizando que o conteúdo precisa ser consultado.',
     '5. Não atribua ao artigo resultados que não estejam descritos no material efetivamente disponibilizado. Quando só houver resumo, limite as afirmações ao resumo e não diga que leu o texto completo.',
@@ -1360,10 +1364,10 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
     ' "conclusao": ["parágrafos coerentes com o objetivo, as fontes e as limitações, sem inventar resultados"],',
     ' "limitacoes": ["limitações concretas das fontes recuperadas"],',
     ' "verificacoes": ["itens que o estudante deve conferir nos textos originais"],',
-    ' "evidencias": [{"idParagrafo":"introducao:0","secao":"introducao|fundamentacaoTeorica|discussao|conclusao|metodologia|problemaPesquisa|objetivos","indiceParagrafo":0,"fonteId":"F1","paragrafo":"copie exatamente o parágrafo citado, preservando o texto e removendo apenas o marcador [F#] se necessário","trecho":"copie literalmente um trecho contínuo de 3 a 25 palavras do texto integral disponibilizado ou, se indisponível, do resumo da fonte, sem alterar palavras"}]',
+    ' "evidencias": [{"idParagrafo":"introducao:0","secao":"introducao|fundamentacaoTeorica|discussao|conclusao|metodologia|problemaPesquisa|objetivos","indiceParagrafo":0,"fonteId":"F1","paragrafo":"copie exatamente o parágrafo citado, removendo os marcadores [F#]","afirmacao":"copie exatamente somente a frase/afirmação deste parágrafo sustentada por esta fonte, sem incluir afirmações de outras fontes","trecho":"copie literalmente um trecho contínuo de 3 a 25 palavras do texto integral disponibilizado ou, se indisponível, do resumo da fonte, sem alterar palavras"}]',
     '}',
-    '12A. Para CADA parágrafo que contenha [F#], inclua exatamente um objeto em evidencias, pois cada parágrafo deve ter somente um ID de fonte distinto. Copie idParagrafo no formato exato secao:indice (por exemplo introducao:0), secao com o nome exato da chave JSON e indiceParagrafo começando em zero dentro dessa seção. Informe fonteId exatamente como aparece no marcador, paragrafo com a cópia EXATA do parágrafo correspondente (sem alterar o texto; pode remover somente o marcador [F#]) e trecho literal contínuo de 3 a 25 palavras. idParagrafo é o vínculo primário; secao e indiceParagrafo são conferências redundantes, e paragrafo permite auditoria adicional. Nunca invente ou recalcule esses identificadores.',
-    '12B. O trecho literal precisa apoiar diretamente a única afirmação central do parágrafo. Não agrupe duas ou mais afirmações independentes, nem use uma fonte para validar conteúdo atribuído a outra. Não escolha uma frase apenas por conter palavras parecidas. Se não houver trecho que sustente a afirmação, reescreva-a como limitação/pergunta em aberto, sem citação afirmativa.',
+    '12A. Para CADA combinação de parágrafo + marcador [F#], inclua exatamente um objeto em evidencias. Se houver mais de uma fonte no mesmo parágrafo, inclua um objeto para cada fonte. Copie idParagrafo, secao e indiceParagrafo zero-based. Informe fonteId exatamente como aparece no marcador, paragrafo com a cópia exata do parágrafo sem marcadores e afirmacao com a cópia exata somente da frase/afirmação ligada àquele marcador. A afirmacao deve estar contida literalmente no parágrafo e não pode incluir afirmações apoiadas por outras fontes. O trecho deve ser literal da fonte indicada.',
+    '12B. O trecho literal precisa apoiar diretamente o campo afirmacao, não necessariamente o parágrafo inteiro. Avalie somente essa afirmação específica em relação à fonte indicada. Não use o trecho de uma fonte para validar afirmação atribuída a outra. Se não houver trecho que sustente a afirmação, reescreva-a como limitação/pergunta em aberto, sem citação afirmativa.',
     '12C. Não use uma fonte para sustentar afirmação sobre população, método, efeito, resultado ou contexto diferente daquele descrito no texto recuperado.',
     '12D. Dê preferência ao texto integral extraído de PDF aberto. Quando só houver resumo, limite a afirmação ao que o resumo efetivamente informa e nunca sugira que o artigo completo foi lido.'
   ].join('\n');
@@ -1454,7 +1458,8 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
       // produz respostas grandes, sujeitas a truncamento e perda de conteúdo aprovado.
       const feedback = naoSustentadas.map(item => ({
         fonteId: item.evidencia.fonteId,
-        afirmacao: item.evidencia.paragrafo,
+        afirmacao: item.evidencia.afirmacao || item.evidencia.paragrafo,
+        paragrafo: item.evidencia.paragrafo,
         status: item.status,
         motivoDaAuditoria: item.justificativa,
         trechoLiteral: item.evidencia.trecho,
@@ -1494,9 +1499,9 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
         'Você é revisor acadêmico. Corrija SOMENTE os parágrafos abaixo que falharam na auditoria.',
         'Não reescreva o TCC inteiro. Não altere qualquer seção ou parágrafo que não esteja listado.',
         'Para cada parágrafo, reformule a afirmação para que seja estritamente sustentada pelo material fornecido; se isso não for possível, transforme-a em limitação explícita, sem alegar resultado não comprovado.',
-        'Preserve exatamente os marcadores [F#] existentes no parágrafo. Não acrescente fontes, autores, resultados, números ou fatos.',
-        'Retorne somente JSON válido no formato: {"correcoes":[{"secao":"introducao","indiceParagrafo":0,"paragrafo":"texto integral revisado mantendo os marcadores [F#]","evidencias":[{"fonteId":"F1","trecho":"trecho literal contínuo de 3 a 25 palavras copiado do material fornecido"}]}]}.',
-        'Inclua uma correção para cada parágrafo listado e uma evidência literal para a única fonte vinculada ao parágrafo. Cada parágrafo deve conter uma única afirmação central sustentada por um único ID [F#]. Nunca remova, troque ou invente marcadores [F#]. Se a afirmação original não for sustentada, substitua-a por uma formulação conservadora apoiada pelo material da mesma fonte; se houver afirmações apoiadas por fontes diferentes, elas devem estar em parágrafos separados. A aplicação preservará os marcadores originais e fará nova auditoria semântica.',
+        'Preserve exatamente os marcadores [F#] existentes no parágrafo. Não acrescente fontes, autores, resultados, números ou fatos. Para cada fonte, informe afirmacao com a frase exata que ela sustenta.',
+        'Retorne somente JSON válido no formato: {"correcoes":[{"secao":"introducao","indiceParagrafo":0,"paragrafo":"texto integral revisado mantendo os marcadores [F#]","evidencias":[{"fonteId":"F1","afirmacao":"frase exata do parágrafo ligada a esta fonte","trecho":"trecho literal contínuo de 3 a 25 palavras copiado do material fornecido"}]}]}.',
+        'Inclua uma evidência para cada fonte citada no parágrafo. A auditoria será feita sobre a frase específica do campo afirmacao, não sobre o parágrafo inteiro. Preserve os marcadores originais e associe cada um somente à sua frase. Nunca remova, troque ou invente marcadores [F#].',
         'Cada trecho precisa existir literalmente no material da fonte correspondente. A aplicação verificará isso novamente.',
         'PARÁGRAFOS REPROVADOS E MATERIAL DISPONÍVEL:',
         JSON.stringify([...gruposCorrecao.values()].map(grupo => ({
@@ -1565,9 +1570,9 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
           };
           const promptIndividual = [
             'Você é revisor acadêmico. Gere uma correção nova para SOMENTE este parágrafo.',
-            'Responda exclusivamente com JSON válido no formato {"correcoes":[{"secao":"nome exato","indiceParagrafo":0,"paragrafo":"texto integral revisado","evidencias":[{"fonteId":"F1","trecho":"trecho literal contínuo de 3 a 25 palavras"}]}]}.',
+            'Responda exclusivamente com JSON válido no formato {"correcoes":[{"secao":"nome exato","indiceParagrafo":0,"paragrafo":"texto integral revisado","evidencias":[{"fonteId":"F1","afirmacao":"frase exata sustentada por esta fonte","trecho":"trecho literal contínuo de 3 a 25 palavras"}]}]}.',
             'Mantenha exatamente os marcadores de fonte originais. Não crie, remova ou troque IDs de fonte.',
-            'A evidência de cada fonte deve ser copiada literalmente do texto daquela mesma fonte e sustentar diretamente a afirmação revisada.',
+            'A evidência de cada fonte deve ser copiada literalmente do texto daquela mesma fonte e sustentar diretamente o campo afirmacao específico, que deve estar contido no parágrafo revisado.',
             'Se não houver sustentação, formule uma limitação explícita, mas não invente fatos. A aplicação preservará os IDs originais e fará nova auditoria semântica; portanto, não tente contornar a validação.',
             'Não inclua markdown, comentários ou texto fora do JSON.',
             'DADOS DO PARÁGRAFO E FONTES:',
@@ -1670,6 +1675,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
             indiceParagrafo: correcao.indiceParagrafo,
             fonteId: evidencia.fonteId,
             paragrafo: paragrafoCorrigido.replace(/\[F\d+\]/g, '').trim(),
+            afirmacao: String(evidencia.afirmacao || '').trim(),
             trecho: trechoValidado
           });
         }
