@@ -1555,7 +1555,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
                 item.textoDisponivel,
                 item.trechoLiteral,
                 item.afirmacao,
-                3000
+                1500
               )
             }))
           };
