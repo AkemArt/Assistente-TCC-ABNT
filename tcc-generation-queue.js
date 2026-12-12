@@ -99,10 +99,10 @@ async function markGenerationFailed(id, errorMessage) {
 
 function extrairRetryDelayMs(errorMessage) {
   const texto = String(errorMessage || '');
-  const segundosGoogle = texto.match(/"retryDelay"\\s*:\\s*"([0-9]+(?:\\.[0-9]+)?)s"/i);
+  const segundosGoogle = texto.match(/"?retryDelay"?\s*:\s*"?([0-9]+(?:\.[0-9]+)?)s"?/i);
   if (segundosGoogle) return Math.max(1000, Number(segundosGoogle[1]) * 1000);
 
-  const humano = texto.match(/retry\\s+in\\s+(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+(?:\\.\\d+)?)s)?/i);
+  const humano = texto.match(/retry\s+in\s+(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?/i);
   if (humano) {
     const ms = ((Number(humano[1] || 0) * 3600) +
       (Number(humano[2] || 0) * 60) + Number(humano[3] || 0)) * 1000;
