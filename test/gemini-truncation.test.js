@@ -38,13 +38,13 @@ test('limita o raciocínio somente em etapas de correção/reparo JSON do Gemini
   assert.deepEqual(jaConfigurado.config.thinkingConfig, { thinkingBudget: 0 });
 });
 
-test('repete uma vez com limite de saída dobrado quando a resposta é truncada', async () => {
+test('amplia progressivamente o limite até obter JSON completo', async () => {
   const chamadas = [];
   const ai = {
     models: {
       generateContent: async requisicao => {
         chamadas.push(requisicao);
-        return chamadas.length === 1
+        return chamadas.length < 4
           ? { text: '{"correcoes":[{"par', candidates: [{ finishReason: 'MAX_TOKENS' }] }
           : { text: '{"correcoes":[]}', candidates: [{ finishReason: 'STOP' }] };
       }
@@ -57,10 +57,30 @@ test('repete uma vez com limite de saída dobrado quando a resposta é truncada'
     config: { responseMimeType: 'application/json', maxOutputTokens: 4096 }
   }, 'correção pontual de teste');
 
-  assert.equal(chamadas.length, 2);
-  assert.equal(chamadas[0].config.maxOutputTokens, 4096);
-  assert.equal(chamadas[1].config.maxOutputTokens, 8192);
+  assert.equal(chamadas.length, 4);
+  assert.deepEqual(chamadas.map(item => item.config.maxOutputTokens), [4096, 8192, 16384, 32768]);
   assert.deepEqual(JSON.parse(resposta.text), { correcoes: [] });
+});
+
+test('interrompe explicitamente se o Gemini continuar truncando no limite máximo', async () => {
+  let total = 0;
+  const ai = {
+    models: {
+      generateContent: async () => {
+        total += 1;
+        return { text: '{"incompleto":', candidates: [{ finishReason: 'MAX_TOKENS' }] };
+      }
+    }
+  };
+  await assert.rejects(
+    gerarConteudoGeminiComModelo(ai, {
+      model: 'gemini-3.8-flash',
+      contents: 'x',
+      config: { responseMimeType: 'application/json', maxOutputTokens: 4096 }
+    }, 'recuperação individual de teste'),
+    error => error.code === 'GEMINI_MAX_TOKENS_EXHAUSTED'
+  );
+  assert.equal(total, 5);
 });
 
 test('não repete a chamada quando a resposta termina normalmente', async () => {
