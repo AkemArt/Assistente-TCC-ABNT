@@ -111,11 +111,43 @@ function erroPermiteFallbackModelo(error) {
   return modeloNaoDisponivel || cotaDoModelo || indisponibilidadeDoServico;
 }
 
+// Modelos Gemini 3.x contam os tokens de "pensamento" dentro de maxOutputTokens.
+// Em etapas curtas de correção/reparo isso consumia todo o orçamento e o JSON
+// chegava truncado (finishReason MAX_TOKENS com poucas centenas de tokens visíveis).
+const LIMITE_MAXIMO_SAIDA_GEMINI = 65536;
+
+function respostaTruncadaPorLimite(resposta) {
+  const motivo = resposta?.candidates?.[0]?.finishReason || resposta?.finishReason;
+  return String(motivo || '').toUpperCase() === 'MAX_TOKENS';
+}
+
+// Em etapas de correção/reparo o modelo só precisa reescrever o texto, então
+// limitamos o raciocínio para sobrar orçamento para o JSON. A redação principal
+// e a auditoria semântica continuam usando o comportamento padrão do modelo.
+function prepararRequisicaoGemini(request, etapa) {
+  const config = request?.config || {};
+  if (config.thinkingConfig || config.responseMimeType !== 'application/json') return request;
+  if ((config.tools || []).some(tool => tool?.googleSearch)) return request;
+  if (!/^gemini-3/i.test(String(request?.model || ''))) return request;
+  if (!/reparação|correção|recuperação/i.test(String(etapa || ''))) return request;
+  return { ...request, config: { ...config, thinkingConfig: { thinkingLevel: 'LOW' } } };
+}
+
 async function gerarConteudoGeminiComModelo(ai, request, etapa) {
   const esperas = [2500];
   for (let tentativa = 0; tentativa <= esperas.length; tentativa += 1) {
     try {
-      const resposta = await ai.models.generateContent(request);
+      let requisicao = prepararRequisicaoGemini(request, etapa);
+      let resposta = await ai.models.generateContent(requisicao);
+      const limiteAtual = Number(requisicao?.config?.maxOutputTokens);
+      if (respostaTruncadaPorLimite(resposta) && Number.isFinite(limiteAtual) &&
+          limiteAtual > 0 && limiteAtual < LIMITE_MAXIMO_SAIDA_GEMINI) {
+        const limiteAmpliado = Math.min(LIMITE_MAXIMO_SAIDA_GEMINI, limiteAtual * 2);
+        console.warn('⚠️ Resposta truncada por MAX_TOKENS em ' + etapa +
+          '; repetindo uma vez com limite de saída ampliado de ' + limiteAtual + ' para ' + limiteAmpliado + '.');
+        requisicao = { ...requisicao, config: { ...requisicao.config, maxOutputTokens: limiteAmpliado } };
+        resposta = await ai.models.generateContent(requisicao);
+      }
       if (!resposta || typeof resposta.text !== 'string' || !resposta.text.trim()) {
         throw new Error('Gemini retornou uma resposta vazia na etapa ' + etapa + '.');
       }
@@ -1428,7 +1460,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
         config: {
           responseMimeType: 'application/json',
           temperature: 0,
-          maxOutputTokens: Math.min(4096, Math.max(1200, gruposCorrecao.size * 900))
+          maxOutputTokens: Math.min(12288, Math.max(4096, gruposCorrecao.size * 1500))
         }
       }, 'correção pontual de afirmações sem sustentação científica');
 
@@ -1478,7 +1510,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
             config: {
               responseMimeType: 'application/json',
               temperature: 0,
-              maxOutputTokens: 3072
+              maxOutputTokens: 6144
             }
           }, 'recuperação individual da correção de evidência');
 
@@ -1840,5 +1872,8 @@ module.exports = {
   obterTimeoutGeminiMs,
   obterLimiteSaidaTcc,
   obterLimiteReparoJson,
+  respostaTruncadaPorLimite,
+  prepararRequisicaoGemini,
+  gerarConteudoGeminiComModelo,
   obterDiagnosticoRespostaGemini
 };

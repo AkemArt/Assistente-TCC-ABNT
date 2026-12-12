@@ -27,7 +27,7 @@ function converterConteudoGemini(contents) {
       if (typeof item === 'string') return item;
       if (item && typeof item.text === 'string') return item.text;
       return JSON.stringify(item);
-    }).join('\\n');
+    }).join('\n');
   }
   if (contents && typeof contents === 'object' && typeof contents.text === 'string') {
     return contents.text;
