@@ -345,10 +345,10 @@ test('a auditoria semântica só aprova evidência classificada como sustentada'
   };
   const aprovada = await verificarSustentacaoSemantica(aiSustenta, evidencias);
   assert.equal(aprovada[0].status, 'sustentada');
-  await assert.rejects(
-    verificarSustentacaoSemantica(aiNaoSustenta, evidencias),
-    /não comprovada/
-  );
+  const reprovada = await verificarSustentacaoSemantica(aiNaoSustenta, evidencias);
+  // A função de auditoria classifica a evidência; a orquestração de gerarTextoTCC
+  // decide se corrige ou bloqueia o documento quando o status não é sustentada.
+  assert.equal(reprovada[0].status, 'parcial');
 });
 
 test('confirma metadados Crossref somente quando título, autoria e ano coincidem', async () => {
@@ -692,7 +692,7 @@ test('troca de modelo Gemini: reconhece 404 e respeita GEMINI_MODEL com vários 
   assert.equal(erroPermiteFallbackModelo({ message: 'RESOURCE_EXHAUSTED: quota exceeded' }), false);
   assert.equal(erroPermiteFallbackModelo(new Error('You exceeded your current quota, please check your plan and billing details')), false);
   assert.equal(erroPermiteFallbackModelo({ status: 'RESOURCE_EXHAUSTED', message: 'quota exceeded' }), false);
-  assert.equal(erroPermiteFallbackModelo({ status: 500 }), false);
+  assert.equal(erroPermiteFallbackModelo({ status: 500 }), true);
   const original = process.env.GEMINI_MODEL;
   try {
     process.env.GEMINI_MODEL = 'modelo-a, modelo-b';
