@@ -1331,6 +1331,7 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
     'TEMA: ' + tema,
     'OBJETIVO INFORMADO: ' + (objetivo || 'Ainda não informado; não invente objetivo específico.'),
     'EXTENSÃO SOLICITADA: aproximadamente ' + pageCount + ' páginas de conteúdo principal. Produza como meta cerca de ' + (pageCount * 250) + ' palavras nas seções principais. A paginação real varia com a diagramação, elementos pré-textuais e referências; não prometa número exato de páginas.',
+    'LIMITE RÍGIDO DE EXTENSÃO: o total de palavras nos parágrafos das seções (sem contar o array evidencias) deve ficar entre ' + Math.ceil(pageCount * 250 * 0.9) + ' e ' + Math.floor(pageCount * 250 * 1.1) + '. Ultrapassar esse teto invalida a resposta; seja conciso e distribua o volume entre as seções.',
     '',
     'FONTES REAIS RECUPERADAS NAS BASES ACADÊMICAS INDICADAS EM CADA REGISTRO (OPENALEX OU CROSSREF):',
     fontesText,
@@ -1424,6 +1425,47 @@ async function gerarTextoTCC({ tema, objetivo, fontes, pageCount = 10, citacoesC
         ...obterDiagnosticoRespostaGemini(respostaReparada)
       });
       throw new Error('A IA retornou uma estrutura incompleta mesmo após a tentativa de reparação. Motivos: ' + problemas.join('; ') + '. Nenhum documento será apresentado como concluído.');
+    }
+  }
+
+  // Ajuste automático de extensão: a IA pode errar bastante a contagem de palavras
+  // (ex.: 947 palavras para uma meta de 500). Em vez de descartar o trabalho todo,
+  // pede uma reescrita para a faixa alvo antes da auditoria de evidências.
+  {
+    const alvoPalavras = Number(pageCount) * 250;
+    const minAlvo = Math.ceil(alvoPalavras * 0.9);
+    const maxAlvo = Math.floor(alvoPalavras * 1.1);
+    const minHard = Math.ceil(alvoPalavras * 0.8);
+    const maxHard = Math.ceil(alvoPalavras * 1.25);
+    for (let ajuste = 0; ajuste < 2; ajuste += 1) {
+      const atuais = contarPalavrasSecoes(parsed);
+      if (atuais >= minHard && atuais <= maxHard) break;
+      await onProgress(68, 'Ajustando a extensão do texto para ' + pageCount + ' páginas (' + atuais + ' palavras geradas; meta ' + alvoPalavras + ')...');
+      const acao = atuais > maxHard ? 'REDUZA' : 'AMPLIE';
+      const promptExtensao = [
+        prompt,
+        '',
+        'CORREÇÃO OBRIGATÓRIA DE EXTENSÃO:',
+        'O texto anterior tem ' + atuais + ' palavras nas seções (sem contar evidencias). ' + acao + ' o conteúdo para ficar entre ' + minAlvo + ' e ' + maxAlvo + ' palavras no total, mirando ' + alvoPalavras + '.',
+        'Mantenha todas as chaves do esquema, a mesma ordem de seções e os marcadores [F#] das afirmações preservadas. Ao cortar, remova primeiro repetições e parágrafos secundários; ao ampliar, aprofunde sem inventar fatos.',
+        'Atualize o array evidencias para refletir EXATAMENTE os parágrafos finais (idParagrafo, secao, indiceParagrafo zero-based, paragrafo sem marcadores, afirmacao e trecho literal). Remova evidências de parágrafos eliminados e não invente trechos.',
+        'Retorne somente JSON válido no mesmo esquema.',
+        'TEXTO ANTERIOR:',
+        JSON.stringify(parsed),
+        'FONTES ORIGINAIS DISPONÍVEIS:',
+        fontesText
+      ].join('\n');
+      const respostaExtensao = await gerarConteudoGeminiComRetry(ai, {
+        contents: promptExtensao,
+        config: { responseMimeType: 'application/json', temperature: 0.2, maxOutputTokens }
+      }, 'ajuste de extensão do TCC');
+      try {
+        const candidato = JSON.parse(limparJson(respostaExtensao && respostaExtensao.text));
+        if (validarSecoes(candidato)) parsed = candidato;
+        else console.warn('⚠️ Ajuste de extensão devolveu estrutura inválida; mantendo versão anterior.');
+      } catch (erroAjuste) {
+        console.warn('⚠️ Ajuste de extensão devolveu JSON inválido; mantendo versão anterior:', String(erroAjuste?.message || erroAjuste).slice(0, 160));
+      }
     }
   }
 

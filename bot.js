@@ -830,6 +830,11 @@ client.on(Events.InteractionCreate, async interaction => {
             'Isso é uma falha técnica de formato da resposta, não um problema nas suas fontes ou citações. ' +
             'Por segurança, nenhum documento foi liberado. ' +
             'Tente novamente em alguns minutos; se repetir, informe à administração o horário desta tentativa.';
+        } else if (/extensão (?:mínima|máxima)|faixa esperada para/i.test(erroTexto)) {
+          mensagem =
+            '📏 **A IA não conseguiu ajustar o tamanho do texto para a quantidade de páginas escolhida.**\n\n' +
+            'O sistema já tentou corrigir a extensão automaticamente. Nenhum documento foi liberado. ' +
+            'Tente novamente em instantes; se repetir, escolha outra quantidade de páginas ou avise a administração.';
         } else if (/evidência|evidencias|afirmação|afirmações|sustentação|sustentacao|fonte literal|parágrafo citado/i.test(erroTexto)) {
           mensagem =
             '📚 **A revisão das evidências acadêmicas precisa de ajustes.**\n\n' +
