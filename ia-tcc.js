@@ -186,7 +186,7 @@ async function gerarConteudoGeminiComModelo(ai, request, etapa) {
 }
 
 function etapaPermiteFallbackGratuito(etapa) {
-  return !/redação|auditoria|correção|reparação|recuperação|evidência|evidencias/i.test(String(etapa || ''));
+  return !/redação|auditoria|correção|reparação|recuperação|extensão|evidência|evidencias/i.test(String(etapa || ''));
 }
 
 async function gerarConteudoGeminiComRetry(ai, request, etapa) {
