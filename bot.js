@@ -742,6 +742,11 @@ client.on(Events.InteractionCreate, async interaction => {
           mensagem =
             '⏱️ **A geração do TCC demorou mais que o limite permitido.**\n\n' +
             'Não foi possível confirmar a conclusão dos arquivos. Aguarde um pouco e verifique se recebeu uma mensagem do bot antes de iniciar outro pedido, para evitar duplicidade.';
+        } else if (/extensão (?:mínima|máxima)|faixa esperada para/i.test(erroTexto)) {
+          mensagem =
+            '📏 **A IA não conseguiu ajustar o tamanho do texto para a quantidade de páginas escolhida.**\n\n' +
+            'O sistema já tentou corrigir a extensão automaticamente. Nenhum documento foi liberado. ' +
+            'Tente novamente em instantes; se repetir, escolha outra quantidade de páginas ou avise a administração.';
         } else {
           mensagem =
             '❌ **Não consegui concluir a geração do seu TCC.**\n\n' +
