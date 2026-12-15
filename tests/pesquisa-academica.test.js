@@ -306,6 +306,7 @@ test('valida a estrutura acadêmica e calcula a extensão das seções principai
       secao: 'introducao',
       indiceParagrafo: 0,
       fonteId: 'F1',
+      afirmacao: 'Introdução suficientemente detalhada para teste e vinculada à fonte',
       trecho: 'Introdução suficientemente detalhada'
     }]
   };
@@ -789,10 +790,10 @@ test('aceita vínculo estrutural de evidência por seção e índice sem exigir 
     limitacoes: ['O resumo não permite verificar todos os detalhes metodológicos do artigo.'],
     verificacoes: ['O estudante deve consultar o texto integral antes da versão final.'],
     evidencias: [
-      { secao: 'introducao', indiceParagrafo: 0, fonteId: 'F1', trecho: 'reports improved student outcomes' },
-      { secao: 'fundamentacaoTeorica', indiceParagrafo: 0, fonteId: 'F1', trecho: 'examines machine learning in education' },
-      { secao: 'discussao', indiceParagrafo: 0, fonteId: 'F1', trecho: 'in the observed sample' },
-      { secao: 'conclusao', indiceParagrafo: 0, fonteId: 'F1', trecho: 'reports improved student outcomes' }
+      { secao: 'introducao', indiceParagrafo: 0, fonteId: 'F1', afirmacao: 'O estudo relata melhora nos resultados observados na amostra', trecho: 'reports improved student outcomes' },
+      { secao: 'fundamentacaoTeorica', indiceParagrafo: 0, fonteId: 'F1', afirmacao: 'A pesquisa examina aprendizagem por máquina no contexto educacional', trecho: 'examines machine learning in education' },
+      { secao: 'discussao', indiceParagrafo: 0, fonteId: 'F1', afirmacao: 'Os resultados descritos devem ser interpretados nos limites da amostra observada', trecho: 'in the observed sample' },
+      { secao: 'conclusao', indiceParagrafo: 0, fonteId: 'F1', afirmacao: 'A evidência disponível permite uma conclusão restrita aos resultados observados', trecho: 'reports improved student outcomes' }
     ]
   };
   assert.equal(validarSecoes(dados), true);

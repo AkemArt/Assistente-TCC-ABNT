@@ -15,6 +15,7 @@ function estruturaValida() {
       secao: 'introducao',
       indiceParagrafo: 0,
       fonteId: 'F1',
+      afirmacao: 'Introdução com conteúdo acadêmico suficiente para validação',
       trecho: 'trecho literal extraído da fonte'
     }]
   };
@@ -72,8 +73,8 @@ test('consolida trechos literais divergentes para a mesma afirmação e fonte', 
     discussao: ['Discussão crítica relacionada às fontes e ao tema estudado.'],
     conclusao: ['Conclusão coerente com o objetivo e as limitações apresentadas.'],
     evidencias: [
-      { secao: 'introducao', indiceParagrafo: 0, fonteId: 'F1', trecho: 'dados recentes demonstram resultados positivos consistentes' },
-      { secao: 'introducao', indiceParagrafo: 0, fonteId: 'F1', trecho: 'inteligência artificial generativa pode apoiar' }
+      { secao: 'introducao', indiceParagrafo: 0, fonteId: 'F1', afirmacao: 'A inteligência artificial generativa pode apoiar aprendizagem ativa e feedback personalizado no ensino superior', trecho: 'dados recentes demonstram resultados positivos consistentes' },
+      { secao: 'introducao', indiceParagrafo: 0, fonteId: 'F1', afirmacao: 'A inteligência artificial generativa pode apoiar aprendizagem ativa e feedback personalizado no ensino superior', trecho: 'inteligência artificial generativa pode apoiar' }
     ]
   };
   const fontes = [{
