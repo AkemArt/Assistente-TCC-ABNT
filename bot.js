@@ -540,6 +540,22 @@ async function ensureAuthenticated(interaction) {
 
 let filaTccEmExecucao = false;
 let filaTccTimer = null;
+let filaTccVerificacaoPontual = null;
+// Consultar o banco a cada minuto mantém o Neon gratuito ligado 24h e estoura a cota mensal
+// de horas de computação. A consulta periódica é rara; retomadas usam um timer pontual.
+const FILA_TCC_INTERVALO_MS = 15 * 60 * 1000;
+
+function agendarVerificacaoFilaTcc(atrasoMs) {
+  if (filaTccVerificacaoPontual) clearTimeout(filaTccVerificacaoPontual);
+  const espera = Math.max(5000, Math.min(Number(atrasoMs) || 0, 2 * 60 * 60 * 1000));
+  filaTccVerificacaoPontual = setTimeout(() => {
+    filaTccVerificacaoPontual = null;
+    processarProximaGeracaoDaFila().catch(error => {
+      console.error('❌ Erro na verificação pontual da fila:', describeError(error));
+    });
+  }, espera);
+  if (typeof filaTccVerificacaoPontual.unref === 'function') filaTccVerificacaoPontual.unref();
+}
 
 async function processarProximaGeracaoDaFila() {
   if (filaTccEmExecucao || !client.isReady()) return;
@@ -603,7 +619,15 @@ async function processarProximaGeracaoDaFila() {
       const cotaEsgotada = /RESOURCE_EXHAUSTED|You exceeded your current quota|check your plan and billing|quota exceeded|insufficient quota|billing details/i.test(mensagemErro);
       const erroTemporario = cotaEsgotada ||
         /\b429\b|\b500\b|\b502\b|\b503\b|\b504\b|UNAVAILABLE|INTERNAL|overloaded|temporarily unavailable|timeout|ECONNRESET|ETIMEDOUT/i.test(mensagemErro);
-      if (erroTemporario && tentativa < 8) {
+      const erroDeConteudoRecuperavel =
+        /A auditoria não confirmou|faixa esperada para|extensão (?:mínima|máxima)|estrutura incompleta/i.test(mensagemErro);
+      if (!erroTemporario && erroDeConteudoRecuperavel && tentativa < 3) {
+        // A IA é não determinista: uma nova geração costuma passar na auditoria.
+        const retryConteudo = new Date(Date.now() + 2 * 60 * 1000);
+        await generationQueue.markGenerationWaiting(item.id, retryConteudo, mensagemErro);
+        console.log(`🔁 [FILA #${item.id}] Texto reprovado na validação; nova geração agendada para ${retryConteudo.toISOString()} (tentativa ${tentativa}/3).`);
+        agendarVerificacaoFilaTcc(retryConteudo.getTime() - Date.now() + 5000);
+      } else if (erroTemporario && tentativa < 8) {
         // Sobrecarga 503/UNAVAILABLE costuma ser transitória: começa em 2 min
         // e aumenta progressivamente até 30 min. Cota da conta mantém espera maior.
         const falhaServicoGemini = /HTTP\s*503|\b503\b|UNAVAILABLE|INTERNAL|overloaded|temporarily unavailable/i.test(mensagemErro);
@@ -617,6 +641,7 @@ async function processarProximaGeracaoDaFila() {
           : generationQueue.calcularRetryAtDaFalha(mensagemErro, tentativa);
         await generationQueue.markGenerationWaiting(item.id, retryAt, mensagemErro);
         console.log(`⏳ [FILA #${item.id}] Nova tentativa agendada para ${retryAt.toISOString()}.`);
+        agendarVerificacaoFilaTcc(retryAt.getTime() - Date.now() + 5000);
       } else {
         await generationQueue.markGenerationFailed(item.id, mensagemErro);
         console.error(`🛑 [FILA #${item.id}] Tarefa marcada como falha permanente após ${tentativa} tentativa(s).`);
@@ -638,8 +663,8 @@ async function iniciarWorkerFilaTcc() {
     processarProximaGeracaoDaFila().catch(error => {
       console.error('❌ Erro no ciclo do worker da fila:', describeError(error));
     });
-  }, 60 * 1000);
-  console.log('🟢 Worker da fila de TCC ativo; consulta ao Neon a cada 60 segundos enquanto o serviço estiver ligado.');
+  }, FILA_TCC_INTERVALO_MS);
+  console.log('🟢 Worker da fila de TCC ativo; consulta periódica ao Neon a cada 15 minutos, com retomadas agendadas.');
 }
 
 // ======================================================
@@ -806,6 +831,7 @@ client.on(Events.InteractionCreate, async interaction => {
                 'Aguarde a recuperação e acompanhe o canal #status-do-bot. ' +
                 'Você receberá o resultado pelo Discord quando a geração for concluída.';
             console.log(`🗃️ [${totalLabel}] Projeto ${itemFila.id} preservado na fila após falha temporária/cota Gemini.`);
+            agendarVerificacaoFilaTcc(150 * 1000);
           } catch (queueError) {
             console.error(`❌ [${totalLabel}] Não foi possível registrar a fila de retomada:`, describeError(queueError));
             mensagem =
