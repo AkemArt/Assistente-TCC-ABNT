@@ -185,9 +185,14 @@ async function gerarConteudoGeminiComModelo(ai, request, etapa) {
   throw new Error('Não foi possível concluir a etapa ' + etapa + ' com o Gemini.');
 }
 
-function etapaPermiteFallbackGratuito(etapa) {
-  return !/redação|auditoria|correção|reparação|recuperação|extensão|evidência|evidencias/i.test(String(etapa || ''));
+function etapaPermiteFallbackGratuito() {
+  // Decisão do responsável: se o Gemini estiver indisponível, qualquer etapa pode tentar
+  // o OpenRouter Free. A validação de estrutura, evidências e extensão continua valendo.
+  return true;
 }
+
+// Evita esperar minutos por timeouts do Gemini a cada etapa quando ele já está fora do ar.
+let geminiIndisponivelAte = 0;
 
 async function gerarConteudoGeminiComRetry(ai, request, etapa) {
   const { model: _ignorado, ...restante } = request;
@@ -203,6 +208,17 @@ async function gerarConteudoGeminiComRetry(ai, request, etapa) {
     }
     if (freeRouterPermitido()) return gerarComFreeRouter(request, etapa);
     throw new Error('Nenhum provedor de IA configurado.');
+  }
+
+  if (!possuiGoogleSearch && Date.now() < geminiIndisponivelAte &&
+      freeRouterPermitido() && etapaPermiteFallbackGratuito(etapa)) {
+    try {
+      const resposta = await gerarComFreeRouter(request, etapa);
+      console.warn('🔁 [' + etapa + '] Gemini marcado como indisponível; usando OpenRouter Free.');
+      return resposta;
+    } catch (erroFallback) {
+      console.warn('⚠️ [' + etapa + '] OpenRouter Free falhou; tentando o Gemini novamente:', String(erroFallback?.message || erroFallback).slice(0, 200));
+    }
   }
 
   for (const modelo of modelos) {
@@ -225,11 +241,19 @@ async function gerarConteudoGeminiComRetry(ai, request, etapa) {
   // vínculos de evidência que modelos gratuitos não produzem de forma confiável:
   // nelas, a falha do Gemini é propagada para o Discord colocar o pedido na fila
   // de retomada, em vez de gastar minutos num fallback que será rejeitado.
+  if (ultimoErro && (erroGeminiTransitorio(ultimoErro) || erroCotaContaGemini(ultimoErro) || erroFalhaRedeGemini(ultimoErro))) {
+    geminiIndisponivelAte = Date.now() + 5 * 60 * 1000;
+  }
   if (!possuiGoogleSearch && freeRouterPermitido() && etapaPermiteFallbackGratuito(etapa)) {
-    const resposta = await gerarComFreeRouter(request, etapa);
-    console.warn('🔁 [' + etapa + '] Gemini indisponível; fallback OpenRouter Free explicitamente habilitado. Motivo do Gemini: ' +
-      String(ultimoErro?.message || 'não informado').replace(/\s+/g, ' ').slice(0, 300));
-    return resposta;
+    try {
+      const resposta = await gerarComFreeRouter(request, etapa);
+      console.warn('🔁 [' + etapa + '] Gemini indisponível; fallback OpenRouter Free explicitamente habilitado. Motivo do Gemini: ' +
+        String(ultimoErro?.message || 'não informado').replace(/\s+/g, ' ').slice(0, 300));
+      return resposta;
+    } catch (erroFallback) {
+      console.error('❌ [' + etapa + '] OpenRouter Free também falhou:', String(erroFallback?.message || erroFallback).slice(0, 300));
+      // Propaga o erro original do Gemini para o bot decidir entre fila e mensagem ao usuário.
+    }
   }
 
   throw ultimoErro || new Error('Nenhum provedor de IA disponível na etapa ' + etapa + '.');
